@@ -2,13 +2,13 @@ import GameServer
 import GameServer.RunnerCheck
 
 /-!
-`Runner`'s blocks (L9, `Runner.lean`): a long proof is elaborated in blocks of 20 top-level tactics
-above 40, and the player must see exactly what they saw without blocks. Each check elaborates one
-`Runner` document twice, with the default threshold and with no blocks, and compares what
-`getProofState` would show (`GameServer.RunnerCheck.view`): every proof line's goals and hints,
-every message, the completion verdict. It also counts the blocks, so a broken option read cannot
-make it compare an ungrouped run with another. Writes `.lake/gamedata/level__W__1.json` (what
-`Runner` reads) in the working directory.
+`Runner`'s blocks (`Runner.lean`, `groupTactics`): a long proof is elaborated in blocks of 20
+top-level tactics above 40, and the player must see exactly what they saw without blocks. Each
+check elaborates one `Runner` document twice, with the default threshold and with no blocks, and
+compares what `getProofState` would show (`GameServer.RunnerCheck.view`): every proof line's goals
+and hints, every message, the completion verdict. It also counts the blocks, so a broken option
+read cannot make it compare an ungrouped run with another.
+Writes `.lake/gamedata/level__W__1.json` (what `Runner` reads) in the working directory.
 -/
 
 open Lean Elab Command GameServer RunnerCheck
@@ -40,6 +40,10 @@ def levelId : LevelId := { game := `RunnerGrouping, world := `W, level := 1 }
 
 /-- `n` lines of `apply hs`, each taking the goal `p (k + 1)` to `p k`. -/
 def steps (n : Nat) : List String := List.replicate n "apply hs"
+
+/-- A flat proof of `n` top-level tactics (2 ≤ n): the first conjunct in one step, then
+`apply hs`. -/
+def flat (n : Nat) : List String := ["constructor", "exact ht a b c hab hbc"] ++ steps (n - 2)
 
 /-- A valid proof with 103 top-level tactics, each line with its own goal: a bullet (3 nested
 tactics, not grouped), a `have`, a comment line, two tactics on one line separated by `;`, a goal
@@ -111,10 +115,46 @@ difficulty-2 cut keeps 58 tactics (3 blocks) and `done` moves to it. -/
   let d := doc (replaced 60 "simp") (difficulty := 2) (inventory := ["constructor", "apply", "exact", "have"])
   logInfo s!"difficulty 2, cut: {summary (← same d 3)}"
 
+/- The cut in a flat proof of 50 tactics, at tactic 1, 11, 41 and 42: blocks only when the cut
+keeps more than 40 (`k`), however long the proof is. -/
+/--
+info: cut at 1: 51 steps, 50 with goals, 50 hints, completed false, errors on lines #[1, 1]
+cut at 11: 51 steps, 11 with goals, 4 hints, completed false, errors on lines #[11, 11]
+cut at 41: 51 steps, 41 with goals, 4 hints, completed false, errors on lines #[41, 41]
+cut at 42: 51 steps, 42 with goals, 4 hints, completed false, errors on lines #[42, 42]
+-/
+#guard_msgs in
+#eval show CommandElabM Unit from do
+  let mut out := #[]
+  for (i, blocks) in [(1, 0), (11, 0), (41, 0), (42, 3)] do
+    let d := doc ((flat 50).set (i - 1) "simp") (difficulty := 2)
+      (inventory := ["constructor", "apply", "exact"])
+    out := out.push s!"cut at {i}: {summary (← same d blocks)}"
+  logInfo ("\n".intercalate out.toList)
+
+/- `;` on block boundaries: top-level tactics 20 and 21 on one line, and 40 and 41 (60 in all, 3
+blocks). Each `;` keeps its own `TacticInfo` (`same` counts the infos with a position). -/
+/--
+info: semicolons: 59 steps, 59 with goals, 4 hints, completed false, errors on lines #[58]
+-/
+#guard_msgs in
+#eval show CommandElabM Unit from do
+  let d := doc (flat 19 ++ ["apply hs; apply hs"] ++ steps 18 ++ ["apply hs; apply hs"] ++ steps 19)
+  logInfo s!"semicolons: {summary (← same d 3)}"
+
+/- A bullet of 86 tactics in a proof of 41 top-level tactics: 3 blocks at the top level, none in
+the bullet. -/
+/--
+info: long bullet: 127 steps, 127 with goals, 4 hints, completed true, errors on lines #[]
+-/
+#guard_msgs in
+#eval show CommandElabM Unit from do
+  let d := doc (flat 17 ++ ["· apply hs"] ++ (steps 84).map ("  " ++ ·) ++ ["  exact h0"] ++
+    List.replicate 23 "skip")
+  logInfo s!"long bullet: {summary (← same d 3)}"
+
 /-! Test 2: the switch. 40 top-level tactics: no blocks, the same code path as before. 41: three
 blocks (20, 20, 1), and the same as without them. Lines 1-40 show the same in both. -/
-
-def flat (n : Nat) : List String := ["constructor", "exact ht a b c hab hbc"] ++ steps (n - 2)
 
 /-- The steps and the messages on lines 1-40 of the proof (document lines 3-42, from 1), without
 the "unsolved goals" of the final `done`, which no player sees (`filterUnsolvedGoal`). -/
