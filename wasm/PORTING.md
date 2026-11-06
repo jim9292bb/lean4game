@@ -459,9 +459,15 @@ only in editor mode; the typewriter shows the Next button instead).
 
 1. `node scripts/games-manifest.mjs --check`.
 2. `wasm/build-from-source.sh --lanes preflight,release,trees` once per
-   toolchain release (fetch and verify it, unpack the packs, compile
-   lean-i18n and GameServer). For a new game or new imports, regenerate the
-   roots next, which needs every checkout (§4): `wasm/build-from-source.sh --lanes
+   toolchain release, and again after any change under `server/GameServer`
+   (the base stamp covers it, and the games lane refuses stale base trees):
+   fetch and verify the release, unpack the packs, compile lean-i18n and
+   GameServer, and run `server/Test/RunnerGrouping.lean` (seconds, no
+   Mathlib): a long proof must show the same with `Runner`'s blocks and
+   without, including the difficulty-2 cut, `;` on a block boundary and a
+   long nested bullet. It passes when `lean` exits 0; a failure stops the
+   lane before it stamps the base trees. For a new game or new imports,
+   regenerate the roots next, which needs every checkout (§4): `wasm/build-from-source.sh --lanes
    games` with no `--games` clones what is missing and stops at the check (if the
    file is not stale it goes on to compile every game: stop it there), then `node
    scripts/game-roots.mjs` and commit `wasm/mathlib-roots.txt`. Then
@@ -472,10 +478,21 @@ only in editor mode; the typewriter shows the Next button instead).
    against `lib-tree-gamebase` and the row's `leanOptions`, writes
    `<src>/.lake/gamedata` + `.i18n`, overlays the slim per-game tree, checks
    every level's reference proof natively with `Runner`'s blocks forced on
-   every proof and with none (`server/GameServer/RunnerCheck.lean`; the file is
-   `node scripts/games-manifest.mjs --grouping-check <snapshot>`): each must
-   show the same goals, hints, messages and verdict, or the lane stops before
-   it stamps the tree. It then bakes
+   every proof and with none (`server/GameServer/RunnerCheck.lean`; the lane
+   writes `node scripts/games-manifest.mjs --grouping-check <snapshot>` to
+   `wasm/out/grouping-check-<snapshot>.lean` and runs it from the game's
+   source directory on the per-game tree): each must show the same goals,
+   hints, messages and verdict, or the lane stops before it stamps the tree.
+   It passes when `lean` exits 0; its last line reads `reference proofs: N
+   levels identical …; K skipped`. A skip is a level whose proof the check
+   cannot take out of its file (for example no module, `Template`/`Hole`, or
+   a tactic after a `Hint` on its line); at the 2026-11-06 check only RAG L24Pset/2. On a
+   failure the error names the level and the first difference: do not bake
+   that game, and record the case in `wasm/UX-PARITY.md` for a decision (its
+   entry "Logic IffTactic/5's stack limit" lists the known differences and
+   what can be done about them). To run the check again: `--lanes games
+   --games <snapshot>`, or the `docker run` line the lane prints for that
+   file. It then bakes
    `<snapshot>.<digest>.snapz` into `wasm/out/staging/<build id>/snapshots`
    and runs every catalog probe of the row twice — on the snapshot through
    the browser's load path (`snapshot-probe --via-mem`, which also proves
@@ -493,11 +510,15 @@ only in editor mode; the typewriter shows the Next button instead).
    (a fresh profile = the cold first visit; pass a profile dir to measure
    the warm path), then play a few levels by hand, including one hint/doc
    in a translated UI language. Once, at the first bake that includes
-   `Runner`'s blocks (GameServer L9, 2026-11-06; any bake, even of one game;
-   if it leaves logic out, at the first bake of logic): logic IffTactic/5 with
-   the level's own 92-line proof must complete step by step, and again when
-   the completed level is reopened in a new browser (`wasm/UX-PARITY.md`,
-   "Logic IffTactic/5's stack limit").
+   `Runner`'s blocks (2026-11-06; any bake, even of one game; if it leaves
+   logic out, at the first bake of logic): logic IffTactic/5 with the
+   level's own 92-line proof must complete step by step, and again when the
+   completed level is reopened in a new browser (`wasm/UX-PARITY.md`,
+   "Logic IffTactic/5's stack limit"). Typing it by hand is fine; the
+   2026-11-03/05 runs used the harness in the main checkout's
+   `work/arch-impl-2026-11-02/followups/iff5/` (not in git). If it fails, do
+   not stage logic's new snapshot. Once it passes, record the result in
+   UX-PARITY and replace this sentence with its date.
 5. Review and commit locally (never push): `wasm/catalog.json`,
    `client/public/{api/games,data/<id>,i18n/<id>,snapshots/index.json}`,
    the patch. `scripts/deploy-app.sh` refuses a tree missing any listed game's

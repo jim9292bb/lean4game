@@ -8,7 +8,12 @@ check elaborates one `Runner` document twice, with the default threshold and wit
 compares what `getProofState` would show (`GameServer.RunnerCheck.view`): every proof line's goals
 and hints, every message, the completion verdict. It also counts the blocks, so a broken option
 read cannot make it compare an ungrouped run with another.
-Writes `.lake/gamedata/level__W__1.json` (what `Runner` reads) in the working directory.
+
+The trees lane runs it after GameServer compiles (`wasm/build-from-source.sh`; `--lanes trees` runs
+it again, or the `docker run` line it prints for this file). It needs no Mathlib, `LEAN_PATH` with
+GameServer and its dependencies (`wasm/out/trees/lib-tree-gamebase`), and a working directory of
+its own: it writes `.lake/gamedata/level__W__1.json` there, which `Runner` reads. It passes when
+`lean` exits 0: every `#guard_msgs` matches and nothing throws.
 -/
 
 open Lean Elab Command GameServer RunnerCheck
