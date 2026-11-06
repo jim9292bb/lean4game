@@ -226,6 +226,7 @@ def getProofState (p : ProofStateParams) : RequestM (RequestTask (Option ProofSt
 
       let mut intermediateGoalCount := 0
 
+      -- a copy is in GameServer/RunnerCheck.lean (`positionsWithSource`): keep the two the same
       let positionsWithSource : Array (String.Pos.Raw × String) := Id.run do
         let mut res := #[]
         for i in [0:text.positions.size] do

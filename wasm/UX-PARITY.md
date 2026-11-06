@@ -2967,15 +2967,17 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
   stack limit, completed in one sitting 3 of 3 (and a fourth run). It does nothing
   for the stack: proofs that reach the stack limit, the author's exact 92 lines
   and the 97-line one among them, still stop there (next entry).
-- **Logic IffTactic/5's stack limit: fixed in the source, live from the next bake**
-  (decided 2026-11-06 by the user). A long flat tactic list overflows the browser's
+- **Logic IffTactic/5's stack limit: changed in the source, not yet run in a
+  browser; live for logic from logic's next bake** (grouping decided 2026-11-06 by
+  the user, as Lean's paren tactic; the blocks are bare tactic sequences instead,
+  see "Known differences" below). A long flat tactic list overflows the browser's
   stack, because Lean's tactic-sequence recursion (`evalSepTactics`) goes one level
   deeper per tactic. GameServer's `Runner` now elaborates a proof with more than 40
   top-level tactics in blocks of 20 (each block a tactic sequence of Lean's own, top
   level only), so the depth is about n/20 + 20 (`server/GameServer/Runner.lean`,
-  L9). The player's text does not change, and a proof of 40 tactics or fewer is
-  elaborated exactly as before. The live site keeps its baked `Runner` until the
-  next bake of each game (`wasm/PORTING.md` §7).
+  `groupTactics`). The player's text does not change, and a proof of 40 tactics or
+  fewer is elaborated exactly as before. The live site keeps its baked `Runner`
+  until the next bake of each game (`wasm/PORTING.md` §7).
   - **Live today, without the change.** Step by step, the author's
     `intro ⟨p, q, nr⟩` at step 80 fails with "maximum recursion depth has been
     reached: the WebAssembly runtime's stack is exhausted …" in every play on both
@@ -2990,17 +2992,20 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
     check after a reboot stopped at line 64 in the 3 unpatched 94-line plays (a
     later version cleared it in the one that completed) and at 69 in the 97-line
     one; earlier runs saw 64-69 on reboots and fresh profiles, and 81 on a second
-    reopen. Why it varies is not established here. QED64 measured (its HARDENING
-    #71, 2026-11-05) that a restart of a still-running runtime within about 2 s
-    gets V8's already optimized wasm module and reaches re-check depth, and that a
-    death reboot never does; a same-process page reload may get warm code in a
-    similar way; not measured here.
+    reopen. Why it varies is not established here. QED64 measured
+    (HARDENING #71, 2026-11-05) that a runtime compiled while the previous one's
+    Workers are still open gets V8's already optimized wasm module and checks as
+    deep as a re-check: every reload (21 of 21 on its page), and a restart with a
+    settle under about 2 s. A reboot after a death does not inherit, as the reboots
+    above show (#71 cites them). The cold reopens and reboots and the warm
+    same-process reloads here fit that (reasoned; not measured on this site).
   - **Measured in the browser, by hand only.** `(` and `)` typed at line ends every
     20 lines (blocks like these, written into the text): the author's exact 92 lines
     completed on a cold check on both builds and in the typewriter, heap 1633 MiB
     (2026-11-03, 1 run each). The `Runner` change itself has not run in a browser.
-  - **Measured natively** (2026-11-06, Lean v4.35.0, macOS, this branch's
-    GameServer; evidence in the main checkout's
+  - **Measured natively** (2026-11-06, macOS, elan's Lean v4.35.0 and Mathlib
+    v4.35.0 built locally, not the release's native64 compiler and packs; GameServer
+    at `2df19c1`, rerun after the review fixes; evidence in the main checkout's
     `work/arch-impl-2026-11-02/runner-grouping/`). The author's exact 92 lines show
     the same goals, hints and messages with the blocks (5) and without, and
     complete with no message. Every level's reference proof of the ten catalog games
@@ -3008,26 +3013,53 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
     one more (RAG L24Pset/2) names no module, so it has no file to take a proof
     from. Forced blocks start every 20 tactics from the first, as in a long proof,
     so this covers the reference proofs over 40 tactics as players will get them.
-    GameServer at `623b348` and this branch's show the same for the 14 documents
-    of the new tests, and the goals at every character of them (what a hover
-    asks) are the same with blocks and without. As a proxy for stack depth, not
-    the browser's: the smallest Lean task-thread stack (`lean --tstack`) that
-    checks the author's 92 lines is 244 KiB without blocks and 112 KiB with them;
-    for flat proofs of `apply` steps, 116 against 56 KiB at 100 steps and 1556
+    GameServer at `623b348` and at `2df19c1` show the same for 14 documents (the
+    test's long proof and three variants, and flat proofs of 1-98 tactics) and for
+    18 more in the review (cuts at tactic 1, 11, 41 and 42, `;` on block
+    boundaries, a long bullet, braces, a parse error, an empty proof, flat proofs up
+    to 120 tactics); the goals at every character of the 14 (what a hover asks) are
+    the same with blocks and without. The first run of both checks with the
+    release's compiler is the next trees and games lanes. As a proxy for stack
+    depth, not the browser's: the smallest Lean task-thread stack (`lean --tstack`)
+    that checks the author's 92 lines is 244 KiB without blocks and 112 KiB with
+    them; for flat proofs of `apply` steps, 116 against 56 KiB at 100 steps and 1556
     against 316 KiB at 800.
-  - **One known difference, from Mathlib** (found by the reference-proof check;
-    reasoned from Mathlib's code, not seen in any reference proof). Its tactic
-    analysis (`linter.tacticAnalysis.rwaSuggestion`, on by default) offers "Try
-    this: rwa …" for a `rw … at h` followed by `assumption` in one
-    `tacticSeq1Indented`. With blocks it reads each block of a proof over 40
-    tactics as one such sequence, so a pair split by a block boundary (tactics
-    20 and 21, 40 and 41, …) gets no suggestion. Inside `{ }` the blocks are
-    Lean's `seq1`, which the analysis does not read, as it did not read the
-    braces before; blocks of `tacticSeq1Indented` there made the check fail on
-    Knights Simp_World/1.
+  - **Known differences** (measured natively in the review, 2026-11-06:
+    `review/sem/rwa.log`, `review/logs/recdepth.log`).
+    - *Mathlib's "Try this: rwa".* Its tactic analysis
+      (`linter.tacticAnalysis.rwaSuggestion`, on by default) offers "Try this:
+      rwa …" for a `rw … at h` followed by `assumption` in one
+      `tacticSeq1Indented`. With blocks it reads each block of a proof over 40
+      tactics as one such sequence, so a pair split by a block boundary (tactics 20
+      and 21, 40 and 41, …) gets no suggestion: in 52 tactics with `rw [hab] at hx`
+      as tactic 20 and `assumption` as 21, the message shows without blocks and not
+      with them, also with both on one line joined by `;`; pairs at 19/20 and
+      21/22 show it both ways. No reference proof has a split pair (2026-11-06).
+      Inside `{ }` the blocks are Lean's `seq1`, which the analysis does not read,
+      as it did not read the braces before; blocks of `tacticSeq1Indented` there
+      made the check fail on Knights Simp_World/1, and `seq1` blocks in an indented
+      proof fail it on Robo Implis/8. Only those two levels check that choice, so
+      a bake that leaves Knights and Robo out does not. Its `introMerge` pass reads
+      sequences the same way and warns, so a split `intro` pair would change
+      "completed with warnings" to "completed"; that cannot show today because the
+      Mathlib games' `runnerOptions` turn it off (reasoned from Mathlib's code). If
+      the per-bake check stops on a split pair, that game is not baked until the
+      user decides (in a proof of 40 tactics or fewer only the forced check splits
+      it; players get no blocks there); one way out is `linter.tacticAnalysis.rwaSuggestion=false` in
+      the row's `runnerOptions`, as `introMerge` is, which drops the suggestion with
+      blocks and without (reasoned, not measured).
+    - *Lean's `maxRecDepth`.* Each tactic in a block runs one `withIncRecDepth`
+      level deeper (the block goes through `evalTactic`), so a step within one
+      level of the limit passes without blocks and fails with them: `exact id (id …
+      hq)` nested 250 deep as tactic 46 of 47 completes without blocks and fails
+      with "maximum recursion depth has been reached" with them (default 512), and
+      so does a 12-deep one under `set_option maxRecDepth 39 in`. Any block shape
+      has this cost (the paren tactic would add 2 levels). No catalog game sets
+      `maxRecDepth`.
   - **Still to measure, in the browser.** At the first bake that includes the
-    change (any bake, even of one game), the author's exact 92 lines must complete
-    step by step and on a reopen (`wasm/PORTING.md` §7).
+    change (any bake, even of one game; logic's bake if that one leaves logic out),
+    the author's exact 92 lines must complete step by step and on a reopen
+    (`wasm/PORTING.md` §7).
 - **Editor-mode growth on long proofs: open, not covered by the change above.**
   RAG Lecture24/5 in editor mode, one character of a comment above the proof
   changed per version, 12 versions, each checked with its proof state back: the

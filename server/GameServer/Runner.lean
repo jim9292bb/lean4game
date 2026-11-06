@@ -121,19 +121,19 @@ def topLevelTactics? (seq : Syntax) : Option (Array Syntax) := do
     else none
   return sep.getArgs.zipIdx.filterMap fun (t, i) => if i % 2 == 0 then some t else none
 
-/-! L9: long proofs are elaborated in blocks. Lean's `evalSepTactics` runs each next tactic from
-inside the call of the one before it, so the stack grows with every top-level tactic, and the
-browser's wasm stack runs out on a long flat proof (logic IffTactic/5: the author's 92 lines stop
-at step 80, `wasm/UX-PARITY.md`). Above `lean4game.runner.groupAbove` (`Options.lean`, 40) kept
-top-level tactics, `Runner` puts every `runnerBlockSize` of them in a block of their own, so the
-depth is about n/20 + 20. Only the top-level sequence: tactics nested in bullets, `cases` etc.
+/-! Long proofs are elaborated in blocks. Lean's `evalSepTactics` runs each next tactic from inside
+the call of the one before it, so the stack grows with every top-level tactic, and the browser's
+wasm stack runs out on a long flat proof (logic IffTactic/5: the author's 92 lines stop at step 80;
+`wasm/UX-PARITY.md`, "Logic IffTactic/5's stack limit"). Above `lean4game.runner.groupAbove`
+(`Options.lean`, 40) kept top-level tactics, `Runner` puts every `runnerBlockSize` of them in a
+block of their own, so the depth is about n/20 + 20. Only the top-level sequence: tactics nested in bullets, `cases` etc.
 are untouched. The player's text does not change, only the syntax `Runner` hands to Lean, and a
 proof of 40 top-level tactics or fewer takes exactly the path it took before. -/
 
-/-- L9: tactics per block. -/
+/-- Tactics per block. -/
 def runnerBlockSize : Nat := 20
 
-/-- L9: `args`, the children of a `sepByIndent` node (tactic, separator, tactic, …), in blocks of
+/-- `args`, the children of a `sepByIndent` node (tactic, separator, tactic, …), in blocks of
 `runnerBlockSize` tactics. A block is a node of `kind`, a sequence Lean elaborates with
 `evalSepTactics` (`tacticSeq1Indented` or `seq1`), over the player's own tactics and separators.
 Its info is synthetic and not canonical (`SourceInfo.fromRef`), never `SourceInfo.none`: a node
@@ -149,14 +149,16 @@ def groupTactics (kind : SyntaxNodeKind) (args : Array Syntax) : Array Syntax :=
     blocks := if blocks.isEmpty then #[block] else blocks.push mkNullNode |>.push block
   return blocks
 
-/-- L9: the player's `tacticSeq1Indented` or `tacticSeqBracketed` node `inner` with its top-level
+/-- The player's `tacticSeq1Indented` or `tacticSeqBracketed` node `inner` with its top-level
 tactics in blocks (`groupTactics`). It keeps `inner`'s range and trailing whitespace as its own
 info, so its `TacticInfo` covers the same text as `inner`'s did: past a failing step, where no
 tactic ran, `goalsAt?` answers with it as before. The blocks of an indented sequence are
 `tacticSeq1Indented`, those inside `{ }` Lean's raw `seq1`: Mathlib's tactic analysis
 (`linter.tacticAnalysis`, e.g. its "Try this: rwa" suggestion) reads the tactics of each
 `tacticSeq1Indented`, and so reads each block of an indented proof, and inside `{ }` none, as
-before. It sees no pair across two blocks. -/
+before. It sees no pair across two blocks. Only that analysis tells the two kinds apart, so
+`Test/RunnerGrouping.lean` (no Mathlib) does not check this choice; the per-bake reference-proof
+check does, with Knights Simp_World/1 (`{ }`) and Robo Implis/8 (indented). -/
 def groupSeq (inner : Syntax) : Syntax :=
   let (i, kind) := if inner.isOfKind ``Lean.Parser.Tactic.tacticSeq1Indented
     then (0, ``Lean.Parser.Tactic.tacticSeq1Indented) else (1, `Lean.Parser.Tactic.seq1)
@@ -181,7 +183,7 @@ elab "Runner" gameId:str worldId:str levelId:num
   let some level ← getLevel? levelId
     | logError m!"Level not found: {levelId}"
 
-  -- L9: from the document's options, before `withScope` swaps in the level's
+  -- blocks (`groupTactics`): from the document's options, before `withScope` swaps in the level's
   let groupAbove := lean4game.runner.groupAbove.get (← getOptions)
 
   -- use open namespaces and options as in the level file
@@ -230,7 +232,7 @@ elab "Runner" gameId:str worldId:str levelId:num
           if ← findForbiddenTactics levelInfo levelId inventory difficulty t then
             if cut?.isNone then
               cut? := some i
-        -- L9: above `groupAbove` kept top-level tactics, in blocks (`groupTactics`)
+        -- above `groupAbove` kept top-level tactics, in blocks (`groupTactics`)
         match cut? with
         | none =>
           if tops.size > groupAbove then

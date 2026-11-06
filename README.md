@@ -39,9 +39,9 @@ the one that deploys.
   92-line proof stops at step 80 (`intro ⟨p, q, nr⟩`). A version that splits that
   step into three plain steps completes. A completed long proof reopened in a new
   browser can show a stack error, though the level stays marked completed
-  ([wasm/UX-PARITY.md](wasm/UX-PARITY.md)). The fix (GameServer checks a proof of
-  more than 40 tactics in blocks of 20) is in the source and goes live with the
-  next bake.
+  ([wasm/UX-PARITY.md](wasm/UX-PARITY.md)). A change for this (GameServer checks
+  a proof of more than 40 top-level tactics in blocks of 20) is in the source. It
+  reaches logic with logic's next bake, where it is first checked in a browser.
 - Games are compiled and packed ahead of time, so this site cannot load a game
   from a URL the way upstream's server can.
   [wasm/PORTING.md](wasm/PORTING.md) describes how a game is ported.
