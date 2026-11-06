@@ -10,7 +10,8 @@
 #                        vendored Batteries.Tactic.OpenPrivate compiled with
 #                        the release's native64)
 #             → games   (each selected catalog game compiled → gamedata + a
-#                        slim per-game olean tree)
+#                        slim per-game olean tree; its reference proofs
+#                        checked with Runner's blocks forced on and off)
 #             → bake    (one environment snapshot per selected game, against
 #                        the release's runtime)
 #             → bundle  (stage into client/public, build the client)
@@ -520,8 +521,10 @@ print(f'{same} Lake facets in both, identical; {len(bad)} differ', bad[:5]); sys
     extra_pkgs=("$PKGS/batteries")
   fi
   compile_pkg trees "$G/vendor/i18n" "$PKGS/i18n" I18n "$TREES/lib-tree-gamebase:$PKGS/i18n"
-  compile_pkg trees "$G/server" "$PKGS/gameserver" GameServer "$TREES/lib-tree-gamebase:$PKGS/i18n:$PKGS/gameserver"
+  # GameServer.RunnerCheck: no game imports it; the games lane's reference-proof check does.
+  compile_pkg trees "$G/server" "$PKGS/gameserver" "GameServer GameServer.RunnerCheck" "$TREES/lib-tree-gamebase:$PKGS/i18n:$PKGS/gameserver"
   check "GameServer.Runner compiled" test -f "$PKGS/gameserver/GameServer/Runner.olean"
+  check "GameServer.RunnerCheck compiled" test -f "$PKGS/gameserver/GameServer/RunnerCheck.olean"
   run trees "$G" -- rsync -a "$PKGS/i18n/" "$PKGS/gameserver/" "$TREES/lib-tree-gamebase/"
   # The slim game base: the slim packs plus the same Lake / Batteries leaf /
   # i18n / GameServer oleans without their private facets.
@@ -594,6 +597,14 @@ lane_games() {
     run games "$G" -- bash -c '[ ! -d "$1" ] || rsync -a "$1/" "$2/"' _ "$pots" "$G/$R_SRC/.i18n"
     [ "$PLAN" = 1 ] || rm -rf "$TREES/lib-tree-$R_SNAP"
     overlay games "$base" "$TREES/lib-tree-$R_SNAP" "$SLIM_TREES" "$PKGS/$R_SNAP"
+    # Runner's blocks (server/GameServer/Runner.lean, L9): every level's reference proof, checked
+    # with every proof in blocks and with none, must show the same goals, hints and messages
+    # (server/GameServer/RunnerCheck.lean; wasm/PORTING.md §7). Before the stamp: a game that
+    # fails it gets no per-game tree the bake accepts.
+    local gc="$OUT/grouping-check-$R_SNAP.lean"
+    if [ "$PLAN" = 1 ]; then note "write $gc from: node scripts/games-manifest.mjs --grouping-check $R_SNAP"
+    else node "$G/scripts/games-manifest.mjs" --grouping-check "$R_SNAP" > "$gc" || die "no grouping check for $R_SNAP"; fi
+    docker_run games "$G/$R_SRC" "LEAN_PATH=$TREES/lib-tree-$R_SNAP" -- "$LEAN_BIN" "$gc"
     if [ "$PLAN" = 1 ]; then note "write $TREES/lib-tree-$R_SNAP.stamp: the base stamp + source $R_REV <sha256 of $R_PATCH>"
     else game_stamp > "$TREES/lib-tree-$R_SNAP.stamp" || die "cannot write $TREES/lib-tree-$R_SNAP.stamp"; fi
   done

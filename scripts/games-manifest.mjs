@@ -10,6 +10,7 @@
 //   --probe <snapshot> [<key>]  print the bake/e2e probe file for one game
 //                      (key: probe — the default —, probe2, …)
 //   --probes <snapshot> print the game's probe keys, one per line (probe first)
+//   --grouping-check <snapshot>  print the per-bake reference-proof check file for one game
 //   --required-files   print the files scripts/deploy-app.sh must find in dist
 //   --langs            print the UI language codes (client/src/config.json)
 import fs from "node:fs";
@@ -135,6 +136,14 @@ const probeText = (g, key = "probe") => {
   return `import Game\nimport GameServer.Runner\n${runnerPrelude()}${runnerOptionCommands(g)}Runner "${gj.json.name}" "${p.world}" ${p.level} (difficulty := 1) (inventory := []) := by\n${p.proof}\n`;
 };
 
+/** The games lane's reference-proof check for one game (wasm/PORTING.md §7): every level's
+ * reference proof checked by `Runner` with every proof in blocks and with none must show the same
+ * (server/GameServer/RunnerCheck.lean). Its documents carry what the browser puts before `Runner`:
+ * RUNNER_PRELUDE and the row's runnerOptions, as in the probes. */
+const groupingCheckText = (g) =>
+  `import Game\nimport GameServer.Runner\nimport GameServer.RunnerCheck\n\n` +
+  `#eval GameServer.RunnerCheck.compareReferenceProofs ${JSON.stringify(runnerPrelude() + runnerOptionCommands(g))}\n`;
+
 const mode = process.argv[2];
 if (mode === "--check") {
   const errors = check();
@@ -159,10 +168,11 @@ if (mode === "--check") {
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   fs.writeFileSync(dst, JSON.stringify(out));
   console.log(`wrote ${path.relative(root, dst)}: ${out.map((g) => `${g.owner}/${g.game}${g.listed ? "" : " (unlisted)"}`).join(", ")}`);
-} else if (mode === "--probe" || mode === "--probes") {
+} else if (mode === "--probe" || mode === "--probes" || mode === "--grouping-check") {
   const g = games.find((x) => x.snapshot === process.argv[3]);
   if (!g) { console.error(`no catalog game with snapshot '${process.argv[3]}'`); process.exit(1); }
   if (mode === "--probes") console.log(probeKeys(g).join("\n"));
+  else if (mode === "--grouping-check") process.stdout.write(groupingCheckText(g));
   else process.stdout.write(probeText(g, process.argv[4] ?? "probe"));
 } else if (mode === "--required-files") {
   console.log("api/games");
@@ -170,6 +180,6 @@ if (mode === "--check") {
 } else if (mode === "--langs") {
   console.log(uiLanguages().join(" "));
 } else {
-  console.error("usage: games-manifest.mjs --check | --list | --api | --probe <snapshot> [<key>] | --probes <snapshot> | --required-files | --langs");
+  console.error("usage: games-manifest.mjs --check | --list | --api | --probe <snapshot> [<key>] | --probes <snapshot> | --grouping-check <snapshot> | --required-files | --langs");
   process.exit(2);
 }

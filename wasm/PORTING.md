@@ -470,7 +470,12 @@ only in editor mode; the typewriter shows the Next button instead).
    script header; on a shared host run the bake under the browser lock, one
    game per hold): compiles the game with the release's native compiler
    against `lib-tree-gamebase` and the row's `leanOptions`, writes
-   `<src>/.lake/gamedata` + `.i18n`, overlays the slim per-game tree, bakes
+   `<src>/.lake/gamedata` + `.i18n`, overlays the slim per-game tree, checks
+   every level's reference proof natively with `Runner`'s blocks forced on
+   every proof and with none (`server/GameServer/RunnerCheck.lean`; the file is
+   `node scripts/games-manifest.mjs --grouping-check <snapshot>`): each must
+   show the same goals, hints, messages and verdict, or the lane stops before
+   it stamps the tree. It then bakes
    `<snapshot>.<digest>.snapz` into `wasm/out/staging/<build id>/snapshots`
    and runs every catalog probe of the row twice — on the snapshot through
    the browser's load path (`snapshot-probe --via-mem`, which also proves
@@ -487,7 +492,12 @@ only in editor mode; the typewriter shows the Next button instead).
    `node /Users/fawadhaider/code/wasm64-lean-fable/qed64/work/games-smoke.mjs http://localhost:3006`
    (a fresh profile = the cold first visit; pass a profile dir to measure
    the warm path), then play a few levels by hand, including one hint/doc
-   in a translated UI language.
+   in a translated UI language. Once, at the first bake that includes
+   `Runner`'s blocks (GameServer L9, 2026-11-06; any bake, even of one game;
+   if it leaves logic out, at the first bake of logic): logic IffTactic/5 with
+   the level's own 92-line proof must complete step by step, and again when
+   the completed level is reopened in a new browser (`wasm/UX-PARITY.md`,
+   "Logic IffTactic/5's stack limit").
 5. Review and commit locally (never push): `wasm/catalog.json`,
    `client/public/{api/games,data/<id>,i18n/<id>,snapshots/index.json}`,
    the patch. `scripts/deploy-app.sh` refuses a tree missing any listed game's
