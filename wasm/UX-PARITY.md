@@ -2967,28 +2967,67 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
   stack limit, completed in one sitting 3 of 3 (and a fourth run). It does nothing
   for the stack: proofs that reach the stack limit, the author's exact 92 lines
   and the 97-line one among them, still stop there (next entry).
-- **Logic IffTactic/5's stack limit: open** (the user's call: grouping the tactic
-  sequence in GameServer's Runner, which needs every game re-baked, so a Lean
-  import's work). A long flat tactic list overflows the browser's stack, because
-  Lean's tactic-sequence recursion goes one level deeper per tactic. Step by step,
-  the author's `intro ⟨p, q, nr⟩` at step 80 fails with "maximum recursion depth
-  has been reached: the WebAssembly runtime's stack is exhausted …" in every play
-  on both builds, so **the author's exact 92 lines still stop at step 80**, and
-  plain tactics fail at about line 94. A check of the whole text at once (a
-  reload, a reboot, a reopen) stops earlier, and where varies with the browser's
-  state: a completed 94- or 95-line proof reopened in a new browser process showed
-  a stack error and no "Level completed" in 5 of 5 reopens (4 with the change, 1
-  without; at line 64 in the 2 that recorded the line), though the completed flag,
-  the saved text and Next stayed; a reload in the same browser process at step 50
-  or 75 showed no error and the play went on to complete (1 run each); the first
-  check after a reboot stopped at line 64 in the 3 unpatched 94-line plays (a
-  later version cleared it in the one that completed) and at 69 in the 97-line
-  one; earlier runs saw 64-69 on reboots and fresh profiles, and 81 on a second
-  reopen. Why it varies is not established. Measured only by rewriting the text,
-  `(` and `)` at line ends every 20 lines (not the shipped path): the author's
-  exact 92 lines completed on a cold check on both builds and in the typewriter
-  with this change, heap 1633 MiB (2026-11-03, 1 run each). The Runner change
-  itself is not built.
+- **Logic IffTactic/5's stack limit: fixed in the source, live from the next bake**
+  (decided 2026-11-06 by the user). A long flat tactic list overflows the browser's
+  stack, because Lean's tactic-sequence recursion (`evalSepTactics`) goes one level
+  deeper per tactic. GameServer's `Runner` now elaborates a proof with more than 40
+  top-level tactics in blocks of 20 (each block a tactic sequence of Lean's own, top
+  level only), so the depth is about n/20 + 20 (`server/GameServer/Runner.lean`,
+  L9). The player's text does not change, and a proof of 40 tactics or fewer is
+  elaborated exactly as before. The live site keeps its baked `Runner` until the
+  next bake of each game (`wasm/PORTING.md` §7).
+  - **Live today, without the change.** Step by step, the author's
+    `intro ⟨p, q, nr⟩` at step 80 fails with "maximum recursion depth has been
+    reached: the WebAssembly runtime's stack is exhausted …" in every play on both
+    builds, so the author's exact 92 lines stop at step 80, and plain tactics fail
+    at about line 94. A check of the whole text at once (a reload, a reboot, a
+    reopen) stops earlier, and where varies with the browser's state: a completed
+    94- or 95-line proof reopened in a new browser process showed a stack error and
+    no "Level completed" in 5 of 5 reopens (4 with the memory fix above, 1 without;
+    at line 64 in the 2 that recorded the line), though the completed flag, the
+    saved text and Next stayed; a reload in the same browser process at step 50 or
+    75 showed no error and the play went on to complete (1 run each); the first
+    check after a reboot stopped at line 64 in the 3 unpatched 94-line plays (a
+    later version cleared it in the one that completed) and at 69 in the 97-line
+    one; earlier runs saw 64-69 on reboots and fresh profiles, and 81 on a second
+    reopen. Why it varies is not established here. QED64 measured (its HARDENING
+    #71, 2026-11-05) that a restart of a still-running runtime within about 2 s
+    gets V8's already optimized wasm module and reaches re-check depth, and that a
+    death reboot never does; a same-process page reload may get warm code in a
+    similar way; not measured here.
+  - **Measured in the browser, by hand only.** `(` and `)` typed at line ends every
+    20 lines (blocks like these, written into the text): the author's exact 92 lines
+    completed on a cold check on both builds and in the typewriter, heap 1633 MiB
+    (2026-11-03, 1 run each). The `Runner` change itself has not run in a browser.
+  - **Measured natively** (2026-11-06, Lean v4.35.0, macOS, this branch's
+    GameServer; evidence in the main checkout's
+    `work/arch-impl-2026-11-02/runner-grouping/`). The author's exact 92 lines show
+    the same goals, hints and messages with the blocks (5) and without, and
+    complete with no message. Every level's reference proof of the ten catalog games
+    shows the same with blocks forced on every proof and with none: 825 levels;
+    one more (RAG L24Pset/2) names no module, so it has no file to take a proof
+    from. Forced blocks start every 20 tactics from the first, as in a long proof,
+    so this covers the reference proofs over 40 tactics as players will get them.
+    GameServer at `623b348` and this branch's show the same for the 14 documents
+    of the new tests, and the goals at every character of them (what a hover
+    asks) are the same with blocks and without. As a proxy for stack depth, not
+    the browser's: the smallest Lean task-thread stack (`lean --tstack`) that
+    checks the author's 92 lines is 244 KiB without blocks and 112 KiB with them;
+    for flat proofs of `apply` steps, 116 against 56 KiB at 100 steps and 1556
+    against 316 KiB at 800.
+  - **One known difference, from Mathlib** (found by the reference-proof check;
+    reasoned from Mathlib's code, not seen in any reference proof). Its tactic
+    analysis (`linter.tacticAnalysis.rwaSuggestion`, on by default) offers "Try
+    this: rwa …" for a `rw … at h` followed by `assumption` in one
+    `tacticSeq1Indented`. With blocks it reads each block of a proof over 40
+    tactics as one such sequence, so a pair split by a block boundary (tactics
+    20 and 21, 40 and 41, …) gets no suggestion. Inside `{ }` the blocks are
+    Lean's `seq1`, which the analysis does not read, as it did not read the
+    braces before; blocks of `tacticSeq1Indented` there made the check fail on
+    Knights Simp_World/1.
+  - **Still to measure, in the browser.** At the first bake that includes the
+    change (any bake, even of one game), the author's exact 92 lines must complete
+    step by step and on a reopen (`wasm/PORTING.md` §7).
 - **Editor-mode growth on long proofs: open, not covered by the change above.**
   RAG Lecture24/5 in editor mode, one character of a comment above the proof
   changed per version, 12 versions, each checked with its proof state back: the
