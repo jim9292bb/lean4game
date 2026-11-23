@@ -3,15 +3,15 @@
  "snapshots": [
   {
    "name": "testgame",
-   "url": "/snapshots/testgame.8c34115c6d4b983f.snapz",
-   "digest": "sha256:8c34115c6d4b983f83c5efd960be3d71cf45d7e5919c02896d9bdacc9ca6e132",
-   "bytes": 545144253,
-   "transfer": 148334432,
+   "url": "/snapshots/testgame.a4bb47b383e31b6c.snapz",
+   "digest": "sha256:a4bb47b383e31b6cb410e8628d4bc4cf3583d47b38e42290f7a9136549b136ff",
+   "bytes": 530782381,
+   "transfer": 144102492,
    "imports": [
     "Game",
     "GameServer.Runner"
    ],
-   "runtime": "wasm64-36d7f415704473d9",
+   "runtime": "wasm64-24f92aa50d027c97",
    "roots": [
     "Game",
     "GameServer.Runner"
@@ -19,15 +19,15 @@
   },
   {
    "name": "nng4",
-   "url": "/snapshots/nng4.d45f2982ffc7562a.snapz",
-   "digest": "sha256:d45f2982ffc7562ab606a7e6443a2df9325f1827d49aaf2db15d5f8438dce815",
-   "bytes": 571686925,
-   "transfer": 155205162,
+   "url": "/snapshots/nng4.1c7996f8c636036a.snapz",
+   "digest": "sha256:1c7996f8c636036aad398400cd9653f07ac9e840235844aeabd9d747074ebb40",
+   "bytes": 558002069,
+   "transfer": 151176539,
    "imports": [
     "Game",
     "GameServer.Runner"
    ],
-   "runtime": "wasm64-36d7f415704473d9",
+   "runtime": "wasm64-24f92aa50d027c97",
    "roots": [
     "Game",
     "GameServer.Runner"
@@ -35,15 +35,15 @@
   },
   {
    "name": "stg4",
-   "url": "/snapshots/stg4.48ccba5a8be93e36.snapz",
-   "digest": "sha256:48ccba5a8be93e36d8b6080318ac515055501e7e988a9086655d8ecba3cdcaab",
-   "bytes": 663665797,
-   "transfer": 180766754,
+   "url": "/snapshots/stg4.e814a3c8562ce693.snapz",
+   "digest": "sha256:e814a3c8562ce6931a6a6c86d775b70ff63ca076a2bc7734249ed81be9058b61",
+   "bytes": 649630893,
+   "transfer": 176917049,
    "imports": [
     "Game",
     "GameServer.Runner"
    ],
-   "runtime": "wasm64-36d7f415704473d9",
+   "runtime": "wasm64-24f92aa50d027c97",
    "roots": [
     "Game",
     "GameServer.Runner"
@@ -51,95 +51,15 @@
   },
   {
    "name": "reintro",
-   "url": "/snapshots/reintro.07da70bf9ac61b41.snapz",
-   "digest": "sha256:07da70bf9ac61b4116734e6297077ade8b4ec51bcbf42b73e7916de5bdc12a31",
-   "bytes": 565917437,
-   "transfer": 153741634,
+   "url": "/snapshots/reintro.63b521c9890bf74f.snapz",
+   "digest": "sha256:63b521c9890bf74f43b13440b0cfa6c015eb4743dab41fcdf31d06a8868dd501",
+   "bytes": 552118765,
+   "transfer": 149617000,
    "imports": [
     "Game",
     "GameServer.Runner"
    ],
-   "runtime": "wasm64-36d7f415704473d9",
-   "roots": [
-    "Game",
-    "GameServer.Runner"
-   ]
-  },
-  {
-   "name": "ntg",
-   "url": "/snapshots/ntg.3348e313e1e88224.snapz",
-   "digest": "sha256:3348e313e1e882240b1a747f682c1dcd7da1044d5319645656df06f6eb68e3b9",
-   "bytes": 1263706005,
-   "transfer": 361314473,
-   "imports": [
-    "Game",
-    "GameServer.Runner"
-   ],
-   "runtime": "wasm64-36d7f415704473d9",
-   "roots": [
-    "Game",
-    "GameServer.Runner"
-   ]
-  },
-  {
-   "name": "rag",
-   "url": "/snapshots/rag.1543a662b845afc1.snapz",
-   "digest": "sha256:1543a662b845afc1573757f5313a8f1a4de92469e67591528d4dff9c740cdbbb",
-   "bytes": 999811797,
-   "transfer": 280800504,
-   "imports": [
-    "Game",
-    "GameServer.Runner"
-   ],
-   "runtime": "wasm64-36d7f415704473d9",
-   "roots": [
-    "Game",
-    "GameServer.Runner"
-   ]
-  },
-  {
-   "name": "robo",
-   "url": "/snapshots/robo.92ce7e2103d5f6ba.snapz",
-   "digest": "sha256:92ce7e2103d5f6ba039a26f13f90b19134927c85a1a4f179657cdba662ff714f",
-   "bytes": 997790909,
-   "transfer": 280304343,
-   "imports": [
-    "Game",
-    "GameServer.Runner"
-   ],
-   "runtime": "wasm64-36d7f415704473d9",
-   "roots": [
-    "Game",
-    "GameServer.Runner"
-   ]
-  },
-  {
-   "name": "logic",
-   "url": "/snapshots/logic.2a2f6c7bc14a7dd1.snapz",
-   "digest": "sha256:2a2f6c7bc14a7dd1d59b40e8e60f398e512f550ad49eefcf87a6d4395ba260a6",
-   "bytes": 1263266405,
-   "transfer": 361131525,
-   "imports": [
-    "Game",
-    "GameServer.Runner"
-   ],
-   "runtime": "wasm64-36d7f415704473d9",
-   "roots": [
-    "Game",
-    "GameServer.Runner"
-   ]
-  },
-  {
-   "name": "lag",
-   "url": "/snapshots/lag.fe55552ee963523f.snapz",
-   "digest": "sha256:fe55552ee963523f731bb71f11e95d4d2fffc0eba3c9d1e12cfe618599ab744e",
-   "bytes": 1265726077,
-   "transfer": 361833154,
-   "imports": [
-    "Game",
-    "GameServer.Runner"
-   ],
-   "runtime": "wasm64-36d7f415704473d9",
+   "runtime": "wasm64-24f92aa50d027c97",
    "roots": [
     "Game",
     "GameServer.Runner"
@@ -147,15 +67,95 @@
   },
   {
    "name": "knights",
-   "url": "/snapshots/knights.ab5bbdc3a72773bc.snapz",
-   "digest": "sha256:ab5bbdc3a72773bc1f54d7958f35f6a130232d8b87284d2518147f9c624bda3d",
-   "bytes": 724048693,
-   "transfer": 198243195,
+   "url": "/snapshots/knights.e3949e5b6a5f2419.snapz",
+   "digest": "sha256:e3949e5b6a5f241960f27c0074f852723e870f922c87f1c9eb6c28700eaaac97",
+   "bytes": 710136573,
+   "transfer": 194827122,
    "imports": [
     "Game",
     "GameServer.Runner"
    ],
-   "runtime": "wasm64-36d7f415704473d9",
+   "runtime": "wasm64-24f92aa50d027c97",
+   "roots": [
+    "Game",
+    "GameServer.Runner"
+   ]
+  },
+  {
+   "name": "ntg",
+   "url": "/snapshots/ntg.528c63c25e84b758.snapz",
+   "digest": "sha256:528c63c25e84b758766472af528b73ace26be4920e5ed578e7b4a101aa18c25e",
+   "bytes": 1226984381,
+   "transfer": 356586351,
+   "imports": [
+    "Game",
+    "GameServer.Runner"
+   ],
+   "runtime": "wasm64-24f92aa50d027c97",
+   "roots": [
+    "Game",
+    "GameServer.Runner"
+   ]
+  },
+  {
+   "name": "rag",
+   "url": "/snapshots/rag.c6b7e3aa77847e33.snapz",
+   "digest": "sha256:c6b7e3aa77847e334f28c3450c061936b40ba847788fe4fc16e2ff7c50136c37",
+   "bytes": 966851765,
+   "transfer": 274505286,
+   "imports": [
+    "Game",
+    "GameServer.Runner"
+   ],
+   "runtime": "wasm64-24f92aa50d027c97",
+   "roots": [
+    "Game",
+    "GameServer.Runner"
+   ]
+  },
+  {
+   "name": "robo",
+   "url": "/snapshots/robo.12176621e1fb1475.snapz",
+   "digest": "sha256:12176621e1fb1475c0432adbd1f3460944a2bda9b714b1ed0c6541a4f7ca7911",
+   "bytes": 964096813,
+   "transfer": 273731314,
+   "imports": [
+    "Game",
+    "GameServer.Runner"
+   ],
+   "runtime": "wasm64-24f92aa50d027c97",
+   "roots": [
+    "Game",
+    "GameServer.Runner"
+   ]
+  },
+  {
+   "name": "logic",
+   "url": "/snapshots/logic.93d4b966273a200d.snapz",
+   "digest": "sha256:93d4b966273a200d5ca593ca28b8c72ad81211ea294993fa56d567b039ec498b",
+   "bytes": 1226548845,
+   "transfer": 356410503,
+   "imports": [
+    "Game",
+    "GameServer.Runner"
+   ],
+   "runtime": "wasm64-24f92aa50d027c97",
+   "roots": [
+    "Game",
+    "GameServer.Runner"
+   ]
+  },
+  {
+   "name": "lag",
+   "url": "/snapshots/lag.523f6c83e9802d87.snapz",
+   "digest": "sha256:523f6c83e9802d8743982bc21bbd3055abe3271bb5de83161727f017c19ae40e",
+   "bytes": 1228786461,
+   "transfer": 357071910,
+   "imports": [
+    "Game",
+    "GameServer.Runner"
+   ],
+   "runtime": "wasm64-24f92aa50d027c97",
    "roots": [
     "Game",
     "GameServer.Runner"

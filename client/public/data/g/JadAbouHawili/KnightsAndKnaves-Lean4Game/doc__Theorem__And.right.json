@@ -3,5 +3,5 @@
  "name": "And.right",
  "displayName": "And.right",
  "content":
- "*(lean docstring)*\\\nExtract the right conjunct from a conjunction. `h : a ∧ b` then\n`h.right`, also notated as `h.2`, is a proof of `b`. ",
+ "*(lean docstring)*\\\nExtract the right conjunct from a conjunction. `h : a ∧ b` then\n`h.right`, also notated as `h.2`, is a proof of `b`.",
  "category": "And"}

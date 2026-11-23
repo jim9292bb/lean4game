@@ -4,5 +4,5 @@
  "name": "LinearAlgebraGame.sum_diff_eq_zero_of_equal_combinations",
  "displayName": "LinearAlgebraGame.sum_diff_eq_zero_of_equal_combinations",
  "content":
- "*(lean docstring)*\\\n**Helper Lemma: Sum of difference functions equals zero**\n\nWhen we have two linear combinations that are equal, the sum of their \ndifference over the union of their supports equals zero.\n\nThis technical lemma supports the proof of linear combination uniqueness.\n",
+ "*(lean docstring)*\\\n**Helper Lemma: Sum of difference functions equals zero**\n\nWhen we have two linear combinations that are equal, the sum of their \ndifference over the union of their supports equals zero.\n\nThis technical lemma supports the proof of linear combination uniqueness.",
  "category": "LinearAlgebraGame"}

@@ -1,15 +1,15 @@
 {
  "schema": "qed64.profile-index/v1",
  "runtime": {
-  "buildId": "wasm64-36d7f415704473d9",
-  "leanVersion": "4.35.0"
+  "buildId": "wasm64-24f92aa50d027c97",
+  "leanVersion": "4.36.0"
  },
  "profiles": [
   {
    "id": "core",
    "manifest": "/profiles/lean-core.manifest.json",
-   "release": "lean-core-4.35.0-wasm64-36d7f415704473d9",
-   "modules": 653
+   "release": "lean-core-4.36.0-wasm64-24f92aa50d027c97",
+   "modules": 668
   }
  ]
 }
