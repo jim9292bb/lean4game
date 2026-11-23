@@ -18,8 +18,11 @@ def parseDocComment! (doc: Option (TSyntax `Lean.Parser.Command.docComment)) :
     logWarning "Add a text to this command with `/-- yada yada -/ MyCommand`!"
     pure ""
   | some s => match s.raw[1] with
-    | .atom _ val => pure <| val.dropEnd 2 |>.trimAscii.copy -- some (val.extract 0 (val.endPos - ⟨2⟩))
-    | _           => pure "" --panic "not implemented error message" --throwErrorAt s "unexpected doc string{indentD s.raw[1]}"
+    -- Since Lean 4.36 a plain doc comment's body is a node holding the text atom (without the
+    -- closing `-/` and the whitespace before it) and the `-/` atom (`Lean.getDocStringText`);
+    -- before, it was one atom ending in `-/`. A Verso doc comment has no text atom: "".
+    | .node _ `Lean.Parser.Command.commentBody #[.atom _ val, _] => pure val.trimAscii.copy
+    | _ => pure ""
 
 /-- Read a doc comment and get its content. Return `none` if no doc comment available. -/
 def parseDocComment (doc: Option (TSyntax `Lean.Parser.Command.docComment)) :
