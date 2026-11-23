@@ -7,6 +7,8 @@
 // on: an idle session is never probed; a frozen Lean side dies "wedged" within
 // probeAfter + wedgeAfter + grace (≤ 30 s); a busy one that answers is never
 // declared dead; a FileWorker exit (proxied `_proc_exit` / `exitOnMainThread`,
+// found by identity at any index of the glue's proxiedFunctionTable: QED64
+// 58e1918, since emsdk 7.0.0 sorts the table, runtime wasm64-24f92aa50d027c97;
 // or an ExitStatus through the mailbox kick) is a death "exit" with its code;
 // liveness.rescues stays 0 (QED64 R7a removed the rescue accounting).
 import assert from "node:assert";
@@ -107,25 +109,43 @@ it("output resuming in the grace window ends the stall", () => {
   assert.deepEqual({ ...hooks.livenessServerFrame(L, { jsonrpc: "2.0", method: "$/lean/fileProgress", params: { processing: [] } }, acts[1].at + 1500) }, { probe: false, resumedAfterMs: 1500 });
   assert.equal(L.stalledAt, 0);
 });
-it("a FileWorker exit through the proxied-function table is died 'exit' with its code (resident only)", () => {
-  for (const index of [0, 1]) {
-    const { sandbox, hooks: h, posted, resident } = loadWorker();
-    const procExit = () => { throw Object.assign(new Error("exit"), { name: "ExitStatus" }); };
-    const exitOnMainThread = () => { throw Object.assign(new Error("exit"), { name: "ExitStatus" }); };
-    sandbox._proc_exit = procExit;
-    sandbox.exitOnMainThread = exitOnMainThread;
-    const table: any[] = [procExit, exitOnMainThread, () => 0];
-    sandbox.proxiedFunctionTable = table;
-    assert.equal(h.instrumentRuntimeMailbox().exitHooked, true);
-    assert.throws(() => table[index](5));
-    assert.deepEqual(deaths(posted), []);
-    goResident(resident);
-    assert.throws(() => table[index](5));
-    const d = deaths(posted);
-    assert.deepEqual(d.map((x) => [x.reason, x.code]), [["exit", 5]]);
-    assert.equal(d[0].message, "lean --worker exited with code 5"); // the relay's Death carries the code as `exitCode` too
-  }
-});
+/** A sandbox whose glue defines both exit functions, its proxiedFunctionTable built from them by `order`. */
+function withExits(order: (procExit: () => never, exitOnMainThread: () => never) => any[]) {
+  const w = loadWorker();
+  const procExit = (): never => { throw Object.assign(new Error("exit"), { name: "ExitStatus" }); };
+  const exitOnMainThread = (): never => { throw Object.assign(new Error("exit"), { name: "ExitStatus" }); };
+  w.sandbox._proc_exit = procExit;
+  w.sandbox.exitOnMainThread = exitOnMainThread;
+  const table = order(procExit, exitOnMainThread);
+  w.sandbox.proxiedFunctionTable = table;
+  return { ...w, table };
+}
+// emsdk 7.0.0's sorted table ([exitOnMainThread, _proc_exit, …]), 6.0.5's order, and neither at a fixed place.
+for (const [glue, order, entries] of [
+  ["7.0.0", (p: any, e: any) => [e, p, () => 0], [{ name: "exitOnMainThread", index: 0 }, { name: "_proc_exit", index: 1 }]],
+  ["6.0.5", (p: any, e: any) => [p, e, () => 0], [{ name: "_proc_exit", index: 0 }, { name: "exitOnMainThread", index: 1 }]],
+  ["any index", (p: any, e: any) => [() => 0, e, () => 0, p], [{ name: "exitOnMainThread", index: 1 }, { name: "_proc_exit", index: 3 }]],
+] as const) {
+  it(`a FileWorker exit through the proxied-function table (${glue} order) is died 'exit' with its code (resident only)`, () => {
+    {
+      const { hooks: h } = withExits(order);
+      const m = h.instrumentRuntimeMailbox();
+      assert.equal(m.exitHooked, true);
+      assert.deepEqual(m.exitEntries.map((x: any) => ({ ...x })), entries);
+    }
+    for (const { index } of entries) {
+      const { hooks: h, posted, resident, table } = withExits(order);
+      assert.equal(h.instrumentRuntimeMailbox().exitHooked, true);
+      assert.throws(() => table[index](5));
+      assert.deepEqual(deaths(posted), []);
+      goResident(resident);
+      assert.throws(() => table[index](5)); // the glue's own exit still runs (and throws)
+      const d = deaths(posted);
+      assert.deepEqual(d.map((x) => [x.reason, x.code]), [["exit", 5]]);
+      assert.equal(d[0].message, "lean --worker exited with code 5"); // the relay's Death carries the code as `exitCode` too
+    }
+  });
+}
 it("an ExitStatus thrown through the mailbox kick is died 'exit'; an unwind is benign; anything else is a crash", () => {
   {
     const { sandbox, hooks: h, posted, resident } = loadWorker();
@@ -148,18 +168,19 @@ it("an ExitStatus thrown through the mailbox kick is died 'exit'; an unwind is b
     assert.deepEqual(deaths(posted).map((d) => d.reason), ["crash"]);
   }
 });
-it("boot instrumentation: message-mode mailbox, counted notifications and served proxied calls", () => {
+it("boot instrumentation: message-mode mailbox; checkMailbox and the other table entries stay as the glue built them", () => {
   const { sandbox, hooks: h } = loadWorker();
-  const table: any[] = [() => 0];
+  const entry = () => 0;
+  const table: any[] = [entry];
   sandbox.proxiedFunctionTable = table;
   sandbox.waitAsyncPolyfilled = false;
-  let queued = 0;
-  sandbox.checkMailbox = () => { while (queued > 0) { queued -= 1; table[0](); } };
+  const checkMailbox = () => {};
+  sandbox.checkMailbox = checkMailbox;
   const m = h.instrumentRuntimeMailbox();
   assert.equal(m.mode, "message");
   assert.equal(sandbox.waitAsyncPolyfilled, true);
-  queued = 1;
-  sandbox.checkMailbox();
-  sandbox.checkMailbox();
+  assert.equal(sandbox.checkMailbox, checkMailbox);
+  assert.equal(table[0], entry);
+  assert.equal(m.exitHooked, false, "no exit function in this glue: nothing hooked");
 });
 console.log(`worker-liveness: ${n}/${n} passed`);

@@ -74,9 +74,8 @@ function recorder() {
 }
 const entryOf = (name: string) => ({ name, url: `/snapshots/${name}.abababababababab.snapz`, bytes: 569_269_949, transfer: 154_373_030, digest: "sha256:" + "ab".repeat(32), imports: ["Game"], runtime: "wasm64-d77d34b97592d014" });
 const artifactsOf = (entry: ReturnType<typeof entryOf>) => ({
+  // Qed64Artifacts is {runtime, snapshots} since qed64 1.0.0-pre.10 (D1: no packs in the browser).
   runtime: { buildId: "wasm64-d77d34b97592d014", leanVersion: "4", files: {} } as never,
-  index: { schema: "qed64.profile-index/v1", profiles: [] } as never,
-  installed: new Map(),
   snapshots: { schema: "qed64.snapshot-index/v1", snapshots: [entry] },
 });
 const sessionOf = (load: () => Promise<{ success: boolean; elapsedMs: number }>) =>
