@@ -1,4 +1,5 @@
-// Run: node client/src/wasm/game-translation.test.ts  (Node ≥22 type stripping)
+// Run: node --import ./client/src/wasm/ts-resolve-hook.mjs client/src/wasm/game-translation.test.ts
+// (the hook: game-translation.ts imports qed64/embed, TypeScript under node_modules)
 import { GameTranslation, shiftLines, rebaseSemanticTokens, PROOF_START_LINE, RUNNER_PRELUDE, runnerOptionCommands } from "./game-translation.ts";
 import assert from "node:assert";
 import { levelUri, parseLevelUri } from "./level-uri";

@@ -26,7 +26,10 @@
  *    game's runnerOptions.)
  *  - all positions shifted +2 lines; server→client shifted −2, uris mapped
  *    back, range semanticTokens disabled, full semanticTokens rebased.
+ *  - (wasm64) Lean's engine-stack guard errors get QED64's note
+ *    (withStackLimitNotes).
  */
+import { annotateStackLimit } from "qed64/embed";
 import { levelUri, parseLevelUri } from "./level-uri";
 
 type JsonRpc = {
@@ -230,6 +233,49 @@ export function proofStateGoalRefs(result: unknown): unknown[] {
   const steps = (result as { steps?: unknown } | null)?.steps;
   if (Array.isArray(steps)) for (const step of steps) rpcRefsIn((step as { goals?: unknown } | null)?.goals, out);
   return out;
+}
+
+/** Lean's engine-stack guard errors (qed64/embed's isStackLimitDiagnostic:
+ * the runtime ran out of the browser's stack, so the command was NOT checked;
+ * EMBEDDING §7.10) get QED64's own note, STACK_LIMIT_NOTE unchanged (the
+ * user's decision of 2026-11-23: "keep the default stack-limit note for
+ * players"), after Lean's words. Without it the player saw an ordinary failed
+ * proof. Annotated where the page reads Lean's messages, one place for all:
+ *  - a publishDiagnostics (the editor's markers and hover, the InfoView's
+ *    fallback, the typewriter's interim list);
+ *  - an array reply: `Lean.Widget.getInteractiveDiagnostics` (the InfoView's
+ *    messages). QED64 annotates every array reply: only a diagnostic array
+ *    can hold an error (`severity` 1), so no other reply changes;
+ *  - a `Game.getProofState` reply (`proofStateReply`): each step's `diags`
+ *    and the `diagnostics` (the proof pane's and the chat's messages).
+ * Severity, range and every other field stay (annotateStackLimit), so every
+ * count and the level's verdict stay: an error is an error, and the note says
+ * the proof is not verified. Returns `message` itself when nothing needs the
+ * note; never mutates. */
+export function withStackLimitNotes(message: JsonRpc, proofStateReply: boolean): JsonRpc {
+  if (message.method === "textDocument/publishDiagnostics") {
+    const diagnostics = message.params?.diagnostics;
+    const annotated = Array.isArray(diagnostics) ? annotateStackLimit(diagnostics) : diagnostics;
+    return annotated === diagnostics ? message : { ...message, params: { ...message.params, diagnostics: annotated } };
+  }
+  if (message.method !== undefined || message.id === undefined) return message;
+  const result = message.result;
+  if (Array.isArray(result)) {
+    const annotated = annotateStackLimit(result);
+    return annotated === result ? message : { ...message, result: annotated };
+  }
+  if (!proofStateReply || result === null || typeof result !== "object") return message;
+  const annotate = (diags: unknown) => (Array.isArray(diags) ? annotateStackLimit(diags) : diags);
+  const steps = Array.isArray(result.steps)
+    ? result.steps.map((step: { diags?: unknown } | null) => {
+        const diags = annotate(step?.diags);
+        return diags === step?.diags ? step : { ...step, diags };
+      })
+    : result.steps;
+  const diagnostics = annotate(result.diagnostics);
+  const stepsChanged = Array.isArray(steps) && steps.some((step: unknown, i: number) => step !== result.steps[i]);
+  if (!stepsChanged && diagnostics === result.diagnostics) return message;
+  return { ...message, result: { ...result, steps: stepsChanged ? steps : result.steps, diagnostics } };
 }
 
 export class GameTranslation {
@@ -529,6 +575,7 @@ export class GameTranslation {
 
   /** relay: server → client rewrites. */
   private toClient(message: JsonRpc): JsonRpc {
+    const proofStateReply = message.id !== undefined && message.method === undefined && this.proofCalls.has(message.id);
     if (message.id !== undefined && message.method === undefined) {
       this.noteProofState(message.id, message.result);
       const method = this.inFlightMethods.get(message.id);
@@ -595,6 +642,6 @@ export class GameTranslation {
       }
     }
 
-    return message;
+    return withStackLimitNotes(message, proofStateReply);
   }
 }
