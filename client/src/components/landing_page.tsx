@@ -415,7 +415,7 @@ function LandingPage() {
         <p className="wasm-notice">
           <Trans
             i18nKey="Wasm notice.description"
-            defaults="Games run <strong>fully in your browser</strong>: there is no Lean server behind this site. The Lean checker runs in this tab, so nothing you type leaves your computer. The first game downloads the checker once (about 106 MB), and each game's environment is downloaded on first play and kept by your browser (the tiles below say how much); later visits start in seconds."
+            defaults="Games run <strong>fully in your browser</strong>: there is no Lean server behind this site. The Lean checker runs in this tab, so nothing you type leaves your computer. The first game downloads the checker once (about 110 MB), and each game's environment is downloaded on first play and kept by your browser (the tiles below say how much); later visits start in seconds."
           />
         </p>
         {smallDevice &&
