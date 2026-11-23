@@ -17,6 +17,7 @@ import { Markdown } from './markdown'
 import { MonacoEditorContext } from './infoview/context'
 import { DualEditor } from './infoview/main'
 import { DeletedHints, Hint, Hints, MoreHelpButton, filterHints } from './hints'
+import { shouldFocusNext } from './next-focus'
 
 import '@fontsource/roboto/300.css'
 import '@fontsource/roboto/400.css'
@@ -180,9 +181,11 @@ function ChatPanel({lastLevel, visible = true}: {lastLevel: boolean, visible: bo
 
   let introText: Array<string> = gT(levelInfo?.introduction ?? "").split(/\n(\s*\n)+/)
 
+  const [typewriterMode] = useAtom(typewriterModeAtom)
   const focusRef = useRef<HTMLButtonElement>()
   useEffect(() => {
-   if (proof?.completed) {
+   // Not while the keyboard is in editor mode's proof editor (see shouldFocusNext).
+   if (proof?.completed && shouldFocusNext(document.activeElement, typewriterMode)) {
      focusRef.current?.focus()
    }
   }, [!!proof?.completed])
