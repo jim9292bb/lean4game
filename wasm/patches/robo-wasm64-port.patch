@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: wasm64 port <wasm64@localhost>
-Date: Fri, 23 Oct 2026 01:48:53 -0400
-Subject: [PATCH] wasm64 port: drop the Batteries umbrella import; Mathlib v4.35.0 names
+Date: Mon, 23 Nov 2026 08:01:37 -0500
+Subject: [PATCH] wasm64 port: drop the Batteries umbrella import; Mathlib v4.35/v4.36 names and proofs
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -21,6 +21,19 @@ Content-Transfer-Encoding: 8bit
   one, and the compile printed one deprecation warning per shim. Same
   environment.
 
+- Lean 4.36 / Mathlib v4.36.0, two model solutions:
+  - Levels/Quantus/L09_PushNeg.lean: `Nat.not_odd_iff_even` is a `push`
+    lemma now, so `push Not` already turns `¬Odd` into `Even`: the
+    dead-end branch `unfold Odd` after `push Not; intro n` (nothing to
+    unfold any more) and the step `rw [not_odd_iff_even]` after `use n`
+    are removed. Hints unchanged (their text still names the rewrite).
+  - Levels/Cantor/L10_CantorPowerset.lean: `Set` is a structure now
+    (`Set.ofPred`/`Set.Mem`), so `f : A → Set A` no longer unifies with
+    `cantor_diagonal`'s `A → A → Y`: the model solution first proves
+    `Surjective (fun a b ↦ b ∈ f a)` (`intro`, `obtain`, `use`, `simp`) and
+    applies `cantor_diagonal` to that. Hints unchanged (they still suggest
+    `apply cantor_diagonal at hf`).
+
 Everything else Robo needs beyond the essential pack
 (Mathlib.Tactic.{Have,Cases,Generalize}, Mathlib.Algebra.Order.Ring.Star,
 Mathlib.Algebra.Order.Star.{Int,Rat}) is in the toolchain release's
@@ -29,10 +42,76 @@ mathlib-game-extra pack under its real module name.
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- Game/Metadata.lean             | 3 ++-
- Game/Metadata/FromMathlib.lean | 8 ++++----
- 2 files changed, 6 insertions(+), 5 deletions(-)
+ Game/Levels/Cantor/L10_CantorPowerset.lean |   14 +++++++++++---
+ Game/Levels/Quantus/L09_PushNeg.lean       |   14 ++++----------
+ Game/Metadata.lean                         |    3 ++-
+ Game/Metadata/FromMathlib.lean             |    8 ++++----
+ 4 files changed, 21 insertions(+), 18 deletions(-)
 
+diff --git a/Game/Levels/Cantor/L10_CantorPowerset.lean b/Game/Levels/Cantor/L10_CantorPowerset.lean
+index 4238fd5..a39bf37 100755
+--- a/Game/Levels/Cantor/L10_CantorPowerset.lean
++++ b/Game/Levels/Cantor/L10_CantorPowerset.lean
+@@ -70,15 +70,23 @@ Statement {A : Type} : ¬ ∃ f : A → Set A, Surjective f := by
+       mein schönes Theorem `cantor_diagonal` verwenden!"
+     -/
+     Hint "[Hint mhjv] Try `cantor_diagonal`"
+-  apply cantor_diagonal at hf  -- L09
++  -- wasm64 port: Mathlib v4.36 makes `Set` a structure (`Set.ofPred`, `Set.Mem`), so
++  -- `f : A → Set A` is no longer an `A → A → Prop` and `apply cantor_diagonal at hf` fails
++  -- ("Failed to find Surjective f"). The model proof reads `f` through membership first.
++  have hf' : Surjective (fun a b ↦ b ∈ f a) := by
++    intro p
++    obtain ⟨a, ha⟩ := hf {b | p b}
++    use a
++    simp [ha]
++  apply cantor_diagonal at hf'  -- L09
+   -- now see L05
+   /-
+   Hint (hidden := true) (strict := true) "
+   **Cantor**: Hatte ihr euch nicht schon überlegt, dass `¬ .` keine Fixpunkte hat?"
+   -/
+   Hint "Does `¬ .` have no fixed points?"
+-  specialize hf (¬ .) -- or specialize h Not -- or specializa h (fun A ↦ ¬ A)
+-  obtain ⟨a, hA⟩ := hf
++  specialize hf' (¬ .) -- or specialize h Not -- or specializa h (fun A ↦ ¬ A)
++  obtain ⟨a, hA⟩ := hf'
+   unfold fixedPoints IsFixedPt at hA
+   simp at hA
+ 
+diff --git a/Game/Levels/Quantus/L09_PushNeg.lean b/Game/Levels/Quantus/L09_PushNeg.lean
+index 2a4d614..980050a 100644
+--- a/Game/Levels/Quantus/L09_PushNeg.lean
++++ b/Game/Levels/Quantus/L09_PushNeg.lean
+@@ -26,16 +26,10 @@ Statement : ¬ ∃ (n : ℕ), ∀ (k : ℕ) , Odd (n + k) := by
+     --  damit man schlussendlich `not_odd_iff_even` brauchen kann!"
+     Hint "Go back, keep `Odd` and try `not_odd_iff_even`"
+   push Not
++  -- wasm64 port: Mathlib v4.36's `push Not` also rewrites `¬Odd` to `Even` (`not_odd_iff_even`
++  -- is a `push` lemma now), so the goal has no `Odd` left to unfold: the dead-end branch
++  -- `unfold Odd` that stood here is gone.
+   intro n
+-  Branch
+-    unfold Odd
+-    /-
+-    Hint "
+-      **Robo**: Dieser Lösungsweg scheint mir etwas zu schwierig.
+-      Ich würde nochmal zurückgehen und `Odd` behalten,
+-      damit man schlussendlich `not_odd_iff_even` brauchen kann!"
+-    -/
+-    Hint "Go back, keep `Odd` and try `not_odd_iff_even`"
+   /-
+   Hint "
+     **Robo**: Jetzt brauchst du eine Zahl mit `use`, und danach vermutlich das
+@@ -63,7 +57,7 @@ Statement : ¬ ∃ (n : ℕ), ∀ (k : ℕ) , Odd (n + k) := by
+   use n
+   -- Hint "**Robo**: Gute Wahl! Jetzt kannst du `not_odd_iff_even` verwenden."
+   Hint "Now you can apply `not_odd_iff_even`"
+-  rw [not_odd_iff_even]
++  -- wasm64 port: `rw [not_odd_iff_even]` stood here; `push Not` has already done it (above).
+   Branch
+     tauto
+   unfold Even
 diff --git a/Game/Metadata.lean b/Game/Metadata.lean
 index 22fd996..28a7568 100644
 --- a/Game/Metadata.lean
@@ -64,5 +143,5 @@ index 49dc228..8020d0d 100644
 +import Mathlib.Basic.Real.Basic  -- wasm64 port: Mathlib v4.34.0 keeps Mathlib.Data.Real.Basic only as a deprecated shim for this module
  import Mathlib.LinearAlgebra.Matrix.Trace
 -- 
-2.50.1
+2.50.1 (Apple Git-155)
 

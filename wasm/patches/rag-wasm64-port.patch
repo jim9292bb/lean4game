@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: wasm64 port <wasm64@localhost>
-Date: Tue, 06 Oct 2026 13:49:39 -0400
-Subject: [PATCH] wasm64 port: build on the QED64 Lean fork (Lean 4.34.0) / Mathlib v4.34.0
+Date: Mon, 23 Nov 2026 08:01:37 -0500
+Subject: [PATCH] wasm64 port: build on the QED64 Lean fork (Lean 4.36.0) / Mathlib v4.36.0
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -48,129 +48,144 @@ a hint saying how; otherwise nothing a player types or reads changes.
   here). The statement and inventory are unchanged, and `bound` stays
   unlocked.
 
+- Lean 4.36 / Mathlib v4.36.0: Mathlib's real arithmetic is no longer
+  irreducible (Mathlib/Basic/Real/Basic.lean: `private irreducible_def` ->
+  `@[no_expose] private def`), so three model solutions' `bound` steps time
+  out at `isDefEq` (200000 heartbeats); each is replaced with tactics the
+  level already unlocks:
+  - L10Pset/L10Pset5.lean (L10Pset 4): `have f2 : a = c ∘ σ := by bound;
+    rewrite [f2]; apply SubseqConv …` -> the limit of `c ∘ σ` from
+    `SubseqConv`, moved to `a` through `f1` (`intro ε hε`, `choose`, `use`,
+    `rewrite [f1 n]`, `apply`).
+  - L15Levels/L01_check.lean (Lecture15 1): `field_simp; bound` ->
+    `field_simp; linarith [hN2, f4'', hε']` (and f5'', f2''), plus the
+    `hε'` cast fact in the second half, as the first half has it.
+  - L17Levels/L04.lean (Lecture17 4): `field_simp; bound` on
+    `↑n + 1 - 1 ≤ ↑n + 1` -> `field_simp; linarith`.
+  Statements, hints and inventories are unchanged.
+
 Requires the full Mathlib.Tactic.Cases (cases'/induction'), which the
 toolchain release's mathlib-game-extra pack provides.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- Game/CustomTactic/Linarith.lean                   |   3 +-
- Game/CustomTactic/PushNeg.lean                    |  17 ++
- Game/Levels/L10Levels/L06_Prod.lean               |  60 ++---
- Game/Levels/L10Levels/L07_Order.lean              |  20 +-
- Game/Levels/L10Levels/L08_Mono.lean               |  16 +-
- Game/Levels/L10Levels/L09_Subseq.lean             |  32 +--
- Game/Levels/L10Pset/L10Pset2.lean                 |  30 +--
- Game/Levels/L10Pset/L10Pset3.lean                 |  24 +-
- Game/Levels/L10Pset/L10Pset4.lean                 |  20 +-
- Game/Levels/L10Pset/L10Pset5.lean                 |  34 +--
- Game/Levels/L10Pset/L10Pset6.lean                 |  26 +-
- Game/Levels/L10Pset/L10Pset7.lean                 |  16 +-
- Game/Levels/L11Levels/L01_IsCauchyOfLim.lean      |  22 +-
- Game/Levels/L11Levels/L02_IsCauchyOfSum.lean      |  22 +-
- Game/Levels/L11Levels/L03_IsBddOfCauchy.lean      |  32 +--
- Game/Levels/L11Pset/L11Pset1.lean                 |  32 +--
- Game/Levels/L12Levels/L01_Choose.lean             |  22 +-
- Game/Levels/L12Levels/L01_MonotoneBdd.lean        |  44 ++--
- Game/Levels/L12Levels/L02_IterateGap.lean         |  18 +-
- Game/Levels/L12Pset/L12Pset1.lean                 |  32 +--
- Game/Levels/L12Pset/L12Pset2.lean                 |  24 +-
- Game/Levels/L13Levels/L03_MonotoneSubseq.lean     |  76 +++---
- Game/Levels/L13Pset/L13Pset1.lean                 |  32 +--
- Game/Levels/L14Levels/L01_BolzanoWeierstrass.lean |  88 +++----
- Game/Levels/L15Levels/L01_check.lean              | 116 ++++-----
- Game/Levels/L15Pset/L15Pset1.lean                 |  34 +--
- Game/Levels/L16Levels/L01_check.lean              |  24 +-
- Game/Levels/L16Pset/L16Pset1.lean                 |  16 +-
- Game/Levels/L16Pset/L16Pset2.lean                 |  26 +-
- Game/Levels/L16Pset/L16Pset3.lean                 |  18 +-
- Game/Levels/L17Levels/L02.lean                    |  42 ++--
- Game/Levels/L17Levels/L03.lean                    |  18 +-
- Game/Levels/L17Levels/L04.lean                    |  52 ++--
- Game/Levels/L17Pset/L05'.lean                     |  28 +--
- Game/Levels/L17Pset/L05.lean                      |  14 +-
- Game/Levels/L17Pset/L06.lean                      |  20 +-
- Game/Levels/L18Levels/L01.lean                    |  30 +--
- Game/Levels/L18Levels/L02.lean                    |  46 ++--
- Game/Levels/L18Pset/L01.lean                      |  34 +--
- Game/Levels/L18Pset/L02.lean                      |  22 +-
- Game/Levels/L18Pset/L03.lean                      |  18 +-
- Game/Levels/L18Pset/L04.lean                      |  36 +--
- Game/Levels/L18Pset/L05.lean                      |  40 ++--
- Game/Levels/L18Pset/L06.lean                      |  40 ++--
- Game/Levels/L18Pset/L07.lean                      |  44 ++--
- Game/Levels/L18Pset/L08.lean                      |  62 ++---
- Game/Levels/L18Pset/L09.lean                      |  24 +-
- Game/Levels/L18Pset/L10.lean                      |  24 +-
- Game/Levels/L19Levels/L01.lean                    |  90 +++----
- Game/Levels/L19Levels/L02.lean                    |  28 +--
- Game/Levels/L19Levels/L03.lean                    | 122 +++++-----
- Game/Levels/L19Levels/L04.lean                    |   2 +-
- Game/Levels/L20Levels/L01.lean                    |  18 +-
- Game/Levels/L20Levels/L02.lean                    |  40 ++--
- Game/Levels/L20Levels/L03.lean                    |  34 +--
- Game/Levels/L20Levels/L04.lean                    |  18 +-
- Game/Levels/L20Pset/L01.lean                      |  10 +-
- Game/Levels/L20Pset/L02.lean                      |  18 +-
- Game/Levels/L20Pset/L03.lean                      |  34 +--
- Game/Levels/L20Pset/L04.lean                      |  24 +-
- Game/Levels/L21Levels/L05.lean                    |  58 ++---
- Game/Levels/L21Levels/L06.lean                    |  16 +-
- Game/Levels/L21Levels/L07.lean                    |  20 +-
- Game/Levels/L21Levels/L08.lean                    |  52 ++--
- Game/Levels/L22Levels/L01.lean                    |  14 +-
- Game/Levels/L22Levels/L02.lean                    |  34 +--
- Game/Levels/L22Levels/L03.lean                    |  62 ++---
- Game/Levels/L22Pset/L01.lean                      |  12 +-
- Game/Levels/L22Pset/L02.lean                      |  24 +-
- Game/Levels/L22Pset/L03.lean                      |  24 +-
- Game/Levels/L22Pset/L04.lean                      |  10 +-
- Game/Levels/L23Levels/L01.lean                    |  58 ++---
- Game/Levels/L23Levels/L02.lean                    |  58 ++---
- Game/Levels/L23Levels/L03.lean                    |  96 ++++----
- Game/Levels/L24Levels/L01.lean                    |  76 +++---
- Game/Levels/L24Levels/L02.lean                    | 158 ++++++------
- Game/Levels/L24Levels/L03.lean                    | 278 +++++++++++-----------
- Game/Levels/L24Levels/L04.lean                    |  60 ++---
- Game/Levels/L24Pset/L01.lean                      |  20 +-
- Game/Levels/L24Pset/L02.lean                      |  36 +--
- Game/Levels/L25Levels/L01.lean                    |  82 +++----
- Game/Levels/L25Levels/L02.lean                    | 180 +++++++-------
- Game/Levels/L3Pset/L3Pset2.lean                   |  38 +--
- Game/Levels/L3Pset/L3Pset3.lean                   |  46 ++--
- Game/Levels/L3Pset/L3Pset4.lean                   |  56 ++---
- Game/Levels/L4Levels/L01_NonConverge.lean         |   6 +
- Game/Levels/L6Levels/L01_SplitAnds.lean           |   6 +-
- Game/Levels/L6Levels/L02_LeftRight.lean           |   4 +-
- Game/Levels/L6Levels/L03_DotNotation.lean         |   2 +-
- Game/Levels/L6Levels/L04_Cases'.lean              |  10 +-
- Game/Levels/L6Levels/L05_AbsLt.lean               |  16 +-
- Game/Levels/L6Levels/L06_Squeeze.lean             |  38 +--
- Game/Levels/L6Pset/L6Pset1.lean                   |   8 +-
- Game/Levels/L6Pset/L6Pset2.lean                   |   2 +-
- Game/Levels/L6Pset/L6Pset3.lean                   |  16 +-
- Game/Levels/L6Pset/L6Pset4.lean                   |  28 +--
- Game/Levels/L6Pset/L6Pset5.lean                   |   6 +-
- Game/Levels/L7Levels/L00_Uniqueness.lean          |  36 +--
- Game/Levels/L7Levels/L01_Eventually.lean          |  26 +-
- Game/Levels/L7Levels/L02_SeqOfAbs.lean            |  20 +-
- Game/Levels/L7Levels/L03_SeqInvLim.lean           |  52 ++--
- Game/Levels/L7Levels/L04_ByCases.lean             |  12 +-
- Game/Levels/L7Pset/L7Pset1.lean                   |  18 +-
- Game/Levels/L7Pset/L7Pset2.lean                   |  36 +--
- Game/Levels/L7Pset/L7Pset3.lean                   |  92 +++----
- Game/Levels/L8Levels/L03_Induction'.lean          |  20 +-
- Game/Levels/L8Pset/L8Pset1.lean                   |  16 +-
- Game/Levels/L8Pset/L8Pset2.lean                   |  20 +-
- Game/Levels/L8Pset/L8Pset3.lean                   |  24 +-
- Game/Levels/L8Pset/L8Pset4.lean                   |  12 +-
- Game/Levels/L9Levels/L04_FiniteSums.lean          |  30 +--
- Game/Levels/L9Levels/L05_BddOfConv.lean           |  28 +--
- Game/Levels/L9Pset/L9Pset1.lean                   |  32 +--
- Game/Levels/L9Pset/L9Pset2.lean                   |  14 +-
- Game/Levels/L9Pset/L9Pset3.lean                   |  14 +-
- Game/Metadata.lean                                |  11 +-
- 116 files changed, 2134 insertions(+), 2097 deletions(-)
- create mode 100644 Game/CustomTactic/PushNeg.lean
+ Game/CustomTactic/Linarith.lean                   |    3 
+ Game/CustomTactic/PushNeg.lean                    |   17 +
+ Game/Levels/L10Levels/L06_Prod.lean               |   60 ++---
+ Game/Levels/L10Levels/L07_Order.lean              |   20 +-
+ Game/Levels/L10Levels/L08_Mono.lean               |   16 +
+ Game/Levels/L10Levels/L09_Subseq.lean             |   32 +-
+ Game/Levels/L10Pset/L10Pset2.lean                 |   30 +-
+ Game/Levels/L10Pset/L10Pset3.lean                 |   24 +-
+ Game/Levels/L10Pset/L10Pset4.lean                 |   20 +-
+ Game/Levels/L10Pset/L10Pset5.lean                 |   40 ++-
+ Game/Levels/L10Pset/L10Pset6.lean                 |   26 +-
+ Game/Levels/L10Pset/L10Pset7.lean                 |   16 +
+ Game/Levels/L11Levels/L01_IsCauchyOfLim.lean      |   22 +-
+ Game/Levels/L11Levels/L02_IsCauchyOfSum.lean      |   22 +-
+ Game/Levels/L11Levels/L03_IsBddOfCauchy.lean      |   32 +-
+ Game/Levels/L11Pset/L11Pset1.lean                 |   32 +-
+ Game/Levels/L12Levels/L01_Choose.lean             |   22 +-
+ Game/Levels/L12Levels/L01_MonotoneBdd.lean        |   44 ++-
+ Game/Levels/L12Levels/L02_IterateGap.lean         |   18 +
+ Game/Levels/L12Pset/L12Pset1.lean                 |   32 +-
+ Game/Levels/L12Pset/L12Pset2.lean                 |   24 +-
+ Game/Levels/L13Levels/L03_MonotoneSubseq.lean     |   76 +++---
+ Game/Levels/L13Pset/L13Pset1.lean                 |   32 +-
+ Game/Levels/L14Levels/L01_BolzanoWeierstrass.lean |   88 +++----
+ Game/Levels/L15Levels/L01_check.lean              |  119 +++++----
+ Game/Levels/L15Pset/L15Pset1.lean                 |   34 +--
+ Game/Levels/L16Levels/L01_check.lean              |   24 +-
+ Game/Levels/L16Pset/L16Pset1.lean                 |   16 +
+ Game/Levels/L16Pset/L16Pset2.lean                 |   26 +-
+ Game/Levels/L16Pset/L16Pset3.lean                 |   18 +
+ Game/Levels/L17Levels/L02.lean                    |   42 ++-
+ Game/Levels/L17Levels/L03.lean                    |   18 +
+ Game/Levels/L17Levels/L04.lean                    |   53 ++--
+ Game/Levels/L17Pset/L05'.lean                     |   28 +-
+ Game/Levels/L17Pset/L05.lean                      |   14 +
+ Game/Levels/L17Pset/L06.lean                      |   20 +-
+ Game/Levels/L18Levels/L01.lean                    |   30 +-
+ Game/Levels/L18Levels/L02.lean                    |   46 ++-
+ Game/Levels/L18Pset/L01.lean                      |   34 +--
+ Game/Levels/L18Pset/L02.lean                      |   22 +-
+ Game/Levels/L18Pset/L03.lean                      |   18 +
+ Game/Levels/L18Pset/L04.lean                      |   36 +--
+ Game/Levels/L18Pset/L05.lean                      |   40 ++-
+ Game/Levels/L18Pset/L06.lean                      |   40 ++-
+ Game/Levels/L18Pset/L07.lean                      |   44 ++-
+ Game/Levels/L18Pset/L08.lean                      |   62 ++---
+ Game/Levels/L18Pset/L09.lean                      |   24 +-
+ Game/Levels/L18Pset/L10.lean                      |   24 +-
+ Game/Levels/L19Levels/L01.lean                    |   90 +++----
+ Game/Levels/L19Levels/L02.lean                    |   28 +-
+ Game/Levels/L19Levels/L03.lean                    |  122 +++++----
+ Game/Levels/L19Levels/L04.lean                    |    2 
+ Game/Levels/L20Levels/L01.lean                    |   18 +
+ Game/Levels/L20Levels/L02.lean                    |   40 ++-
+ Game/Levels/L20Levels/L03.lean                    |   34 +--
+ Game/Levels/L20Levels/L04.lean                    |   18 +
+ Game/Levels/L20Pset/L01.lean                      |   10 -
+ Game/Levels/L20Pset/L02.lean                      |   18 +
+ Game/Levels/L20Pset/L03.lean                      |   34 +--
+ Game/Levels/L20Pset/L04.lean                      |   24 +-
+ Game/Levels/L21Levels/L05.lean                    |   58 ++--
+ Game/Levels/L21Levels/L06.lean                    |   16 +
+ Game/Levels/L21Levels/L07.lean                    |   20 +-
+ Game/Levels/L21Levels/L08.lean                    |   52 ++--
+ Game/Levels/L22Levels/L01.lean                    |   14 +
+ Game/Levels/L22Levels/L02.lean                    |   34 +--
+ Game/Levels/L22Levels/L03.lean                    |   62 ++---
+ Game/Levels/L22Pset/L01.lean                      |   12 -
+ Game/Levels/L22Pset/L02.lean                      |   24 +-
+ Game/Levels/L22Pset/L03.lean                      |   24 +-
+ Game/Levels/L22Pset/L04.lean                      |   10 -
+ Game/Levels/L23Levels/L01.lean                    |   58 ++--
+ Game/Levels/L23Levels/L02.lean                    |   58 ++--
+ Game/Levels/L23Levels/L03.lean                    |   96 ++++---
+ Game/Levels/L24Levels/L01.lean                    |   76 +++---
+ Game/Levels/L24Levels/L02.lean                    |  158 ++++++------
+ Game/Levels/L24Levels/L03.lean                    |  278 +++++++++++----------
+ Game/Levels/L24Levels/L04.lean                    |   60 ++---
+ Game/Levels/L24Pset/L01.lean                      |   20 +-
+ Game/Levels/L24Pset/L02.lean                      |   36 +--
+ Game/Levels/L25Levels/L01.lean                    |   82 +++---
+ Game/Levels/L25Levels/L02.lean                    |  180 +++++++-------
+ Game/Levels/L3Pset/L3Pset2.lean                   |   38 +--
+ Game/Levels/L3Pset/L3Pset3.lean                   |   46 ++-
+ Game/Levels/L3Pset/L3Pset4.lean                   |   56 ++--
+ Game/Levels/L4Levels/L01_NonConverge.lean         |    6 
+ Game/Levels/L6Levels/L01_SplitAnds.lean           |    6 
+ Game/Levels/L6Levels/L02_LeftRight.lean           |    4 
+ Game/Levels/L6Levels/L03_DotNotation.lean         |    2 
+ Game/Levels/L6Levels/L04_Cases'.lean              |   10 -
+ Game/Levels/L6Levels/L05_AbsLt.lean               |   16 +
+ Game/Levels/L6Levels/L06_Squeeze.lean             |   38 +--
+ Game/Levels/L6Pset/L6Pset1.lean                   |    8 -
+ Game/Levels/L6Pset/L6Pset2.lean                   |    2 
+ Game/Levels/L6Pset/L6Pset3.lean                   |   16 +
+ Game/Levels/L6Pset/L6Pset4.lean                   |   28 +-
+ Game/Levels/L6Pset/L6Pset5.lean                   |    6 
+ Game/Levels/L7Levels/L00_Uniqueness.lean          |   36 +--
+ Game/Levels/L7Levels/L01_Eventually.lean          |   26 +-
+ Game/Levels/L7Levels/L02_SeqOfAbs.lean            |   20 +-
+ Game/Levels/L7Levels/L03_SeqInvLim.lean           |   52 ++--
+ Game/Levels/L7Levels/L04_ByCases.lean             |   12 -
+ Game/Levels/L7Pset/L7Pset1.lean                   |   18 +
+ Game/Levels/L7Pset/L7Pset2.lean                   |   36 +--
+ Game/Levels/L7Pset/L7Pset3.lean                   |   92 +++----
+ Game/Levels/L8Levels/L03_Induction'.lean          |   20 +-
+ Game/Levels/L8Pset/L8Pset1.lean                   |   16 +
+ Game/Levels/L8Pset/L8Pset2.lean                   |   20 +-
+ Game/Levels/L8Pset/L8Pset3.lean                   |   24 +-
+ Game/Levels/L8Pset/L8Pset4.lean                   |   12 -
+ Game/Levels/L9Levels/L04_FiniteSums.lean          |   30 +-
+ Game/Levels/L9Levels/L05_BddOfConv.lean           |   28 +-
+ Game/Levels/L9Pset/L9Pset1.lean                   |   32 +-
+ Game/Levels/L9Pset/L9Pset2.lean                   |   14 +
+ Game/Levels/L9Pset/L9Pset3.lean                   |   14 +
+ Game/Metadata.lean                                |   11 +
+ 116 files changed, 2144 insertions(+), 2097 deletions(-)
 
 diff --git a/Game/CustomTactic/Linarith.lean b/Game/CustomTactic/Linarith.lean
 index e367f45..4dc0a8e 100644
@@ -493,10 +508,10 @@ index 1164795..4ddd099 100644
  
  Conclusion "Done."
 diff --git a/Game/Levels/L10Pset/L10Pset5.lean b/Game/Levels/L10Pset/L10Pset5.lean
-index 3e8ef60..b3f487f 100644
+index 3e8ef60..c943465 100644
 --- a/Game/Levels/L10Pset/L10Pset5.lean
 +++ b/Game/Levels/L10Pset/L10Pset5.lean
-@@ -27,22 +27,22 @@ This may become useful should you want to `rewrite` by `ha` (you can't rewrite b
+@@ -27,22 +27,28 @@ This may become useful should you want to `rewrite` by `ha` (you can't rewrite b
  /-- Prove this
  -/
  Statement : ∃ a, SeqLim a 0 ∧ ∀ n, 0 < a n := by
@@ -528,9 +543,15 @@ index 3e8ef60..b3f487f 100644
 +  have hc : ∀ n, c n = 1 / n := by intro n; rfl
 +  have limc : SeqLim c 0 := by apply OneOverNLimZero c hc
 +  have f1 : ∀ n, a n = c (σ n) := by intro n; rewrite [ha, hσ, hc]; push_cast; rfl
-+  have f2 : a = c ∘ σ := by bound
-+  rewrite [f2]
-+  apply SubseqConv c 0 limc σ isSub
++  -- wasm64 port: `have f2 : a = c ∘ σ := by bound` (then `rewrite [f2]`) times out at `isDefEq`
++  -- on Mathlib v4.36 (200000 heartbeats): the limit of `c ∘ σ` is moved to `a` through `f1`.
++  have f2 : SeqLim (c ∘ σ) 0 := by apply SubseqConv c 0 limc σ isSub
++  intro ε hε
++  choose N hN using f2 ε hε
++  use N
++  intro n hn
++  rewrite [f1 n]
++  apply hN n hn
 +  intro n
 +  rewrite [ha]
 +  bound
@@ -1215,7 +1236,7 @@ index f698a45..3904cf7 100644
  Conclusion "
  
 diff --git a/Game/Levels/L15Levels/L01_check.lean b/Game/Levels/L15Levels/L01_check.lean
-index 48f1910..4ba28a0 100644
+index 48f1910..7877b9e 100644
 --- a/Game/Levels/L15Levels/L01_check.lean
 +++ b/Game/Levels/L15Levels/L01_check.lean
 @@ -128,8 +128,8 @@ Good luck! This is the capstone result that shows the reals are truly complete.
@@ -1229,7 +1250,7 @@ index 48f1910..4ba28a0 100644
  
  /-- `{a : ℕ → ℚ} (ha : IsCauchy a) : ℝ`
  
-@@ -159,64 +159,64 @@ Statement Reals_are_Complete (q : ℕ → ℕ → ℚ) (x : ℕ → ℝ) (hq : 
+@@ -159,64 +159,67 @@ Statement Reals_are_Complete (q : ℕ → ℕ → ℚ) (x : ℕ → ℝ) (hq : 
    (hx : ∀ n, x n = Real_of_CauSeq (hq n))
    (hxCau : IsCauchy x) :
    ∃ (y : ℕ → ℚ) (hy : IsCauchy y), SeqLim x (Real_of_CauSeq hy) := by
@@ -1263,10 +1284,11 @@ index 48f1910..4ba28a0 100644
 +    have hm' : (n : ℝ) ≤ m := by exact_mod_cast hm
 +    have f4' : (N2 : ℝ) ≤ n := by bound
 +    have f4'' : (N2 : ℝ) * ε ≤ n * ε := by bound
-+    have f4 : (1 : ℝ) / (n + 1) < ε / 3 := by field_simp; bound
++    -- wasm64 port: `field_simp; bound` times out here on Mathlib v4.36 (heartbeats, `isDefEq`).
++    have f4 : (1 : ℝ) / (n + 1) < ε / 3 := by field_simp; linarith [hN2, f4'', hε']
 +    have f5' : (N2 : ℝ) ≤ m := by bound
 +    have f5'' : (N2 : ℝ) * ε ≤ m * ε := by bound
-+    have f5 : (1 : ℝ) / (m + 1) < ε / 3 := by field_simp; bound
++    have f5 : (1 : ℝ) / (m + 1) < ε / 3 := by field_simp; linarith [hN2, f5'', hε']
 +    have f6 : |(q m (N m) : ℝ) - q n (N n)| < ε := by linarith [f1, f2, f3, f4, f5, qnBnd, qmBnd, hN1, f3']
 +    exact_mod_cast f6
 +  use hy
@@ -1344,7 +1366,9 @@ index 48f1910..4ba28a0 100644
 +  have hn' : (N1 : ℝ) + N2 + N3 ≤ n := by norm_cast
 +  have f2' : (N2 : ℝ) ≤ n := by bound
 +  have f2'' : (N2 : ℝ) * ε ≤ n * ε := by bound
-+  have f2 : (1 : ℝ) / (n + 1) < ε / 2 := by field_simp; bound
++  -- wasm64 port: as for f4 above.
++  have hε' : (0 : ℝ) < ε := by exact_mod_cast hε
++  have f2 : (1 : ℝ) / (n + 1) < ε / 2 := by field_simp; linarith [hN2, f2'', hε']
 +
 +  linarith [f1, f2, hN, hN3]
  
@@ -1602,7 +1626,7 @@ index a16e98e..d71c339 100644
  Conclusion "
  Perfect! You've proven a fundamental monotonicity property of series.
 diff --git a/Game/Levels/L17Levels/L04.lean b/Game/Levels/L17Levels/L04.lean
-index 6ad0305..7e2e26c 100644
+index 6ad0305..1622379 100644
 --- a/Game/Levels/L17Levels/L04.lean
 +++ b/Game/Levels/L17Levels/L04.lean
 @@ -78,8 +78,8 @@ This is a substantial proof—you're standing on the shoulders of giants!
@@ -1616,7 +1640,7 @@ index 6ad0305..7e2e26c 100644
  
  /--
  If a sequence `a : ℕ → ℝ` is Cauchy, then it converges.
-@@ -93,35 +93,35 @@ TheoremDoc SeqConv_of_MonotoneBdd as "SeqConv_of_MonotoneBdd" in "aₙ"
+@@ -93,35 +93,36 @@ TheoremDoc SeqConv_of_MonotoneBdd as "SeqConv_of_MonotoneBdd" in "aₙ"
  
  theorem SeqConv_of_MonotoneBdd (a : ℕ → ℝ) (M : ℝ) (hM : ∀ n, a n ≤ M) (ha : Monotone a) :
    SeqConv a := by
@@ -1663,7 +1687,8 @@ index 6ad0305..7e2e26c 100644
 +  change Series b n = 1 - 1 / (n + 1) at bLeib
 +  have h1 : (1 : ℝ) - 1 / (n + 1) ≤ 1 := by
 +    field_simp
-+    bound
++    -- wasm64 port: `bound` times out here on Mathlib v4.36 (`isDefEq`); the goal is `↑n + 1 - 1 ≤ ↑n + 1`.
++    linarith
 +  linarith [habBnd, h1, bLeib]
 +  apply Monotone_of_succ
 +  intro n
@@ -5788,5 +5813,5 @@ index 4daee70..b3499b8 100644
  
  /-! Use this file to add things that should be available in all levels.
 -- 
-2.50.1
+2.50.1 (Apple Git-155)
 

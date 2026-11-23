@@ -13,7 +13,8 @@ What each patch changes for a player is recorded per game in
   `.i18n/*/Game.pot` (the compile regenerates the template and the lane
   restores it; a patch carrying it would not apply twice). Author
   `wasm64 port <wasm64@localhost>` (NNG4's, the first port, is the
-  exception on both counts).
+  exception on the author, and until its Lean 4.36 re-cut it also carried
+  the template).
 - Regenerate from the checkout, with the template excluded:
 
   ```bash
@@ -69,16 +70,39 @@ What each patch changes for a player is recorded per game in
   (NNG4's and ReintroductionToProofs' and Robo's `induction`/`cases`
   wrappers, which `open private` helpers of `Lean.Elab.Tactic.Induction`),
   a module the v4.35 packs no longer ship — is not patched per game: the
-  trees lane compiles a vendored copy (`vendor/batteries/README.md`).
+  trees lane compiled a vendored copy until the v4.36 packs shipped it again.
+- Lean 4.36 (branch `lean-v4.36`, toolchain release `lean-v4.36.0-e4ef493`,
+  2026-11-23): the nng4, knights, rag and robo patches were re-cut from the
+  ported working trees (`git diff <rev> -- . ':!.i18n'` plus `git diff
+  --no-index` for a new file, with the message as header; no commit), each
+  checked in a throwaway index (rev + patch == the working tree), then
+  proven by the lane: the old checkout deleted, a fresh clone + `git am`,
+  `diff -r` against the ported tree identical. nng4's dropped its 8,295-line
+  `.pot` hunk (now 13,359 bytes, 9 files) and gained
+  `Game/Tactic/Contrapose.lean`; knights 15,920 bytes, rag 223,756, robo
+  7,081. What each changes is in the patch's own message and in
+  `wasm/PORTING.md` §8. The stg4, logic and lag patches did not change;
+  ReintroductionToProofs and NumberTheoryGame still need none.
 
 ## nng4-wasm64-port.patch
 
 - Upstream: `hhu-adam/NNG4` `main` @ `360d797` (Lean v4.23.0 / Mathlib
   v4.23.0). Commit `7f67c24`, 2026-09-01, also pushed as `FawadHa1der/NNG4`
   branch `wasm64-port`; this file is the copy the catalog row points at.
-- Size: 266,898 bytes, 8,603 lines, 8 files — the regenerated
-  `.i18n/en/Game.pot` hunk alone is 8,295 of those lines (7,396 changed
-  lines); newer patches leave the template out.
+- Size: 13,359 bytes, 349 lines, 9 files (+215/−5) (Lean 4.36 re-cut,
+  2026-11-23, without the `.pot` hunk; before: 266,898 bytes, 8,603 lines,
+  8 files — the regenerated `.i18n/en/Game.pot` hunk alone was 8,295 of
+  those lines).
+  - Lean 4.36 re-cut: new `Game/Tactic/Contrapose.lean` (imported by
+    `Game/Metadata.lean`) adds a `contrapose!` macro rule, tried before
+    Mathlib's, that runs `contrapose` and Mathlib's own `Push.push … Not`
+    with `ifUnchanged := .silent`. Mathlib v4.36's `contrapose!` warns "`push
+    Not` made no progress on the goal" when `contrapose` already removed the
+    negations, which made Algorithm 7 (`contrapose! h` on `m ≠ n → succ m ≠
+    succ n`) end "completed with warnings". Mathlib's `contrapose! h`
+    expansion re-enters `contrapose! $cfg`, so the rule is reached
+    (Mathlib/Tactic/Contrapose.lean:131-136). Nothing a player types or
+    reads changes.
 - Summary: drops five vestigial imports and vendors two Mathlib v4.23.0
   tactic files, touching no proof.
   - `Game/Levels/Algorithm/L04add_algo3.lean`: `import ImportGraph` dropped;
@@ -96,10 +120,12 @@ What each patch changes for a player is recorded per game in
     `mathlib-game-extra` pack provides under their real names (until Lean
     4.34: `wasm/compat`); the vendored copies keep working, so the patch is
     unchanged at 4.34.
-  - All 113 reachable modules compile; 9 worlds / 79 levels.
+  - All 113 reachable modules compile (114 with `Contrapose.lean` at Lean
+    4.36); 9 worlds / 79 levels.
 - Regenerate: `git -C games-src/NNG4 format-patch --stdout 360d797 -- .
-  ':!.i18n'` — note this drops the `.pot` hunk, so the result differs from
-  the shipped file (harmless: the lane regenerates the template). The
+  ':!.i18n'` (the Lean 4.36 re-cut: `git diff 360d797 -- . ':!.i18n'` of the
+  working tree plus `git diff --no-index` of the new file, under the message
+  as header; no commit). The
   compiled gamedata (`client/public/data/g/hhu-adam/NNG4`) is tracked in
   git, so the sources are only needed to change the game or to rebake its
   snapshot.
@@ -115,12 +141,19 @@ git -C games-src/NNG4 am ../../wasm/patches/nng4-wasm64-port.patch
 - Upstream: `JadAbouHawili/KnightsAndKnaves-Lean4Game` `main` @
   `bd4ab6e6d00fbbfb95b17e66589c07e75bb9d56c` (Lean v4.29.1 / Mathlib
   v4.29.1). Commit `a1b6fba`, 2026-09-11.
-- Size: 15,017 bytes, 348 lines, 9 files (+91/−42) (Lean 4.35 re-cut,
-  2026-10-23, the shared tactic syntax below; Lean 4.34: 6,546 bytes, 143
-  lines, 7 files (+12/−8); before: 4,157 bytes, 5 files).
+- Size: 15,920 bytes, 370 lines, 9 files (Lean 4.36 re-cut, 2026-11-23;
+  Lean 4.35 re-cut, the shared tactic syntax below: 15,017 bytes, 348 lines;
+  Lean 4.34: 6,546 bytes, 143 lines, 7 files (+12/−8); before: 4,157 bytes,
+  5 files).
 - Summary: no level or world removed; the one thing a player can notice is
   toolchain drift, not the patch (`wasm/PORTING.md` §8) — and, since the
   Lean 4.35 re-cut, that the DSL world's own tactics work in the browser.
+  - Lean 4.36 re-cut (2026-11-23), in
+    `settheory_knightsknavesfoundation.lean`: a stray `#check
+    Finset.instUnion` commented out (Mathlib v4.36 has no such constant: `∪`
+    on `Finset` is its `Max` instance), and an `example` about `Xor'` uses
+    `Xor` (`Xor'` was Mathlib's deprecated alias, deleted in v4.36). Nothing a
+    player sees.
   - Lean 4.35 re-cut (2026-10-23): new
     `Game/LevelLemmas/knightsknaves_tactic_syntax.lean` declares the syntax
     of `knight_or_knave` (`A` / `A with h₁ h₂`), `knight_interp` and
@@ -186,12 +219,25 @@ git -C games-src/KnightsAndKnaves-Lean4Game am ../../wasm/patches/knights-wasm64
   v4.26.0). Commit `65e8037`, 2026-09-11 (amended after review to
   de-indent 13 doc comments; the file was regenerated from the amended
   commit).
-- Size: 222,135 bytes, 5,792 lines, 116 files — 110 of them are
-  whitespace-only re-indentation; six files change content (2026-10-12
-  re-cut; Lean 4.34 re-cut: 220,594 bytes; before: 219,562 bytes).
+- Size: 223,756 bytes, 5,817 lines, 116 files — 110 of them are
+  whitespace-only re-indentation (Lean 4.36 re-cut, 2026-11-23; 2026-10-12
+  re-cut: 222,135 bytes; Lean 4.34 re-cut: 220,594 bytes; before: 219,562
+  bytes).
 - Summary: no level or world removed; Lecture10 1's model solution and
-  introduction change (below), otherwise nothing a player types or reads
-  changes.
+  introduction change and, at Lean 4.36, three more model solutions (below);
+  otherwise nothing a player types or reads changes.
+  - Lean 4.36 re-cut: Mathlib v4.36's real arithmetic is no longer
+    irreducible (`Mathlib/Basic/Real/Basic.lean`: `private irreducible_def` →
+    `@[no_expose] private def`), so three model solutions' `bound` steps time
+    out at `isDefEq` (200000 heartbeats). Each is replaced with tactics the
+    level already unlocks: `L10Pset/L10Pset5.lean` (L10Pset 4: `have f2 : a =
+    c ∘ σ := by bound; rewrite [f2]; apply SubseqConv …` → the limit of `c ∘
+    σ` from `SubseqConv`, moved to `a` through `f1` with `intro ε hε`,
+    `choose`, `use`, `rewrite [f1 n]`, `apply`), `L15Levels/L01_check.lean`
+    (Lecture15 1: `field_simp; bound` → `field_simp; linarith [hN2, f4'',
+    hε']`, and f5'', f2'', plus the `hε'` cast fact in the second half) and
+    `L17Levels/L04.lean` (Lecture17 4: `field_simp; bound` → `field_simp;
+    linarith`). Statements, hints and inventories are unchanged.
   - Lean 4.34: `Game/Metadata.lean` imports `Mathlib.Basic.Real.Basic`, the
     module the `Mathlib.Data.Real.Basic` shim re-exports.
   - `Game/Metadata.lean`: `import Mathlib.Analysis.SpecialFunctions.Log.Base`
@@ -276,9 +322,20 @@ git -C games-src/RealAnalysisGame am ../../wasm/patches/rag-wasm64-port.patch
 - Upstream: `hhu-adam/Robo` `main` @ `5d335ce54e9aec50f55ab7e1e24a7a1a79bee188`
   (Lean v4.31.0 / Mathlib v4.31.0; 18 worlds / 156 levels, key-style
   translations `de en es zh`). Commit `4d62ff2`, 2026-09-11.
-- Size: 3,222 bytes, 68 lines, 2 files (+6/−5) (Lean 4.35 re-cut; Lean 4.34: 2,159
-  bytes, 53 lines, +3/−2; before: 1,172 bytes, 1 file).
-- Summary: five import lines in two files (one dropped, four replaced). `Game/Metadata.lean` drops `import Batteries`, the
+- Size: 7,081 bytes, 147 lines, 4 files (+21/−18) (Lean 4.36 re-cut; Lean 4.35
+  re-cut: 3,222 bytes, 68 lines, 2 files; Lean 4.34: 2,159 bytes, 53 lines,
+  +3/−2; before: 1,172 bytes, 1 file).
+- Lean 4.36 re-cut (2026-11-23), two model solutions, hints unchanged:
+  `Levels/Quantus/L09_PushNeg.lean` (`Nat.not_odd_iff_even` is a `push`
+  lemma now, so `push Not` already turns `¬Odd` into `Even`: the dead-end
+  branch `unfold Odd` and the step `rw [not_odd_iff_even]` after `use n` are
+  removed) and `Levels/Cantor/L10_CantorPowerset.lean` (`Set` is a structure
+  now, so `f : A → Set A` no longer unifies with `cantor_diagonal`'s `A → A →
+  Y`: the model solution first proves `Surjective (fun a b ↦ b ∈ f a)` and
+  applies `cantor_diagonal` to that). The hint texts still name
+  `not_odd_iff_even` and `apply cantor_diagonal at {hf}`, which now fail for
+  a player: a user decision (`wasm/PORTING.md` §8 Robo).
+- Summary: five import lines in two files (one dropped, four replaced), and since Lean 4.36 the two model solutions above. `Game/Metadata.lean` drops `import Batteries`, the
   Batteries umbrella module the release's packs do not ship (the Batteries
   modules reach the game through `Mathlib.Tactic.Common`, imported by
   `Game/Metadata/FromMathlib.lean`); Lean 4.34: `Game/Metadata/FromMathlib.lean`
@@ -288,7 +345,7 @@ git -C games-src/RealAnalysisGame am ../../wasm/patches/rag-wasm64-port.patch
   `Mathlib.Algebra.Order.Star.Rat` instead of the `Mathlib.Data.Int.SuccPred`,
   `Mathlib.Data.Int.Star` and `Mathlib.Data.Rat.Star` shims (each is exactly
   `public import` of its replacement; the compile printed one deprecation
-  warning per shim, now none). No level, proof, doc or tactic file changes: every other
+  warning per shim, now none). Up to Lean 4.35 no level, proof, doc or tactic file changed: every other
   gap (`Mathlib.Tactic.{Have,Cases,Generalize}`,
   `Mathlib.Algebra.Order.Ring.Star`, `Mathlib.Algebra.Order.Star.{Int,Rat}`) is a
   `mathlib-game-extra` module under its real name (until Lean 4.34: a
