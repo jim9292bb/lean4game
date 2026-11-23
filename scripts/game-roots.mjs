@@ -13,9 +13,10 @@
 // minus essential, the same with or without them, and a narrower essential then
 // cannot silently break a game.
 //
-// The file is what lean4game hands the kernel. The kernel's own hand-kept list
-// decides what its packs hold until the kernel adopts this file, so a module in no
-// pack needs someone to get it into that list, then its next pack build (wasm/PORTING.md §4).
+// The file is what lean4game hands the kernel: since the v4.36 import the kernel
+// copies it byte for byte as its mathlib-game-extra roots at each Lean import, so a
+// module in no pack of the pinned release arrives with the first import after the
+// pushed file names it (wasm/PORTING.md §4).
 //
 // Usage: node scripts/game-roots.mjs [--check [--games a,b] [--have <list|dir>]...] [--games-src <dir>]
 //   (none)       write wasm/mathlib-roots.txt; needs every catalog game's checkout

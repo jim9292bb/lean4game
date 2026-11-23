@@ -287,7 +287,9 @@ test("this tree: the games lane checks before its first compile, on the names it
     const check = lines.findIndex((l) => l.includes("scripts/game-roots.mjs --check"));
     assert.ok(check >= 0, "the lane runs the check");
     assert.ok(check < lines.findIndex((l) => l.includes("wasm/scripts/compile-pkg.py")), "before its first compile");
-    assert.match(lines[check], /--have .*essential.* --have .*extra.* --have .*vendor\/batteries/);
+    // The release's two module lists, nothing else: since the v4.36 packs ship
+    // Batteries.Tactic.OpenPrivate there is no vendored source directory to name.
+    assert.match(lines[check], /--have \S*essential\S* --have \S*extra-modules\.txt\)?$/);
     return lines[check];
   };
   assert.doesNotMatch(checkLine(), /--games/);

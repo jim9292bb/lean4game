@@ -5,16 +5,17 @@
 #                        runtime, the library packs, the native compiler and
 #                        the module lists)
 #             → trees   (olean trees: the release's packs unpacked fat for
-#                        compiling and slim for baking; lean-i18n,
-#                        GameServer and, while the packs lack it, the
-#                        vendored Batteries.Tactic.OpenPrivate compiled with
-#                        the release's native64; Runner's test
-#                        server/Test/RunnerGrouping.lean run)
+#                        compiling and slim for baking; lean-i18n and
+#                        GameServer compiled with the release's native64;
+#                        GameServer's tests server/Test/{RunnerGrouping,
+#                        DocComment}.lean run)
 #             → games   (each selected catalog game compiled → gamedata + a
 #                        slim per-game olean tree; its reference proofs
 #                        checked with Runner's blocks forced on and off)
 #             → bake    (one environment snapshot per selected game, against
-#                        the release's runtime)
+#                        the release's runtime; a bake whose run printed a
+#                        Lean failure line — bake-snapshot's `verdict` line,
+#                        D6 — is dropped from staging and stops the lane)
 #             → bundle  (stage into client/public, build the client)
 #
 # Which toolchain is data: the root package.json pins the release's tools
@@ -110,9 +111,9 @@
 # Provenance rules (wasm/scripts/tree-stamp.py): the trees lane stamps the
 # base trees with the packs' rawSha256 and the native compiler's tarball
 # sha256 from the record, plus the sha256 of the sources it compiles into
-# them (BASE_INPUTS: GameServer, lean-i18n, the vendored Batteries leaf; a
-# per-game tree built on older base trees is not caught by its own stamp —
-# rerun the games lane after the trees lane); the games lane stamps each per-game tree with
+# them (BASE_INPUTS: GameServer, lean-i18n; a per-game tree built on older
+# base trees is not caught by its own stamp — rerun the games lane after the
+# trees lane); the games lane stamps each per-game tree with
 # those plus the game's source pin (catalog rev + the patch's sha256), after
 # checking that an existing games-src checkout is exactly rev + patch. The
 # games lane refuses base trees, and the bake lane per-game trees, whose
@@ -186,8 +187,9 @@ if [ -z "${RELEASE_FROM:-}" ]; then
 fi
 # The packs a game environment is built from: the browser core (Init), the
 # Mathlib closure QED64 serves (Lean, Std, Mathlib and its dependencies) and
-# the game-only Mathlib leaves (the Mathlib.Tactic umbrella, Have, Cases,
-# Generalize, the *.Star instances, NormNum.Prime, …: release lists/extra-*).
+# the game-only leaves wasm/mathlib-roots.txt adds (the Mathlib.Tactic umbrella,
+# Generalize, the *.Star instances, Batteries.Tactic.OpenPrivate, …: release
+# lists/extra-*).
 PACKS="lean-core mathlib-essential mathlib-game-extra"
 # Pipeline scripts: the qed64 package's, resolved the way the bundler resolves
 # `qed64/embed` (from client/, wherever npm put it), run in place. Resolved
@@ -224,10 +226,10 @@ esac
 DOCKER_LANES="release trees games"; [ "$VERIFY" = 0 ] || DOCKER_LANES="$DOCKER_LANES bake"
 # The provenance stamps of the olean trees (header, "Provenance rules").
 STAMP_TOOL="$G/wasm/scripts/tree-stamp.py"
-BASE_STAMP="$TREES/gamebase.stamp"   # lib-tree{,-slim}, lib-tree-gamebase{,-slim}, pkgs/{batteries,i18n,gameserver}
+BASE_STAMP="$TREES/gamebase.stamp"   # lib-tree{,-slim}, lib-tree-gamebase{,-slim}, pkgs/{i18n,gameserver}
 # The sources the trees lane compiles into the base trees (relative to the
 # repo): part of the base stamp, so editing one makes the base trees stale.
-BASE_INPUTS="vendor/batteries/Batteries vendor/i18n/I18n.lean vendor/i18n/I18n server/GameServer.lean server/GameServer"
+BASE_INPUTS="vendor/i18n/I18n.lean vendor/i18n/I18n server/GameServer.lean server/GameServer"
 # The modules every game environment is baked with: the bake probe's header,
 # and so the index entry's `imports`, and its `roots` (the module roots the
 # entry serves).
@@ -372,7 +374,7 @@ lane_preflight() {
   # leaves one out shows up here; and the deleted kernel submodule's gitlink.
   if [ "$PLAN" = 0 ] && git -C "$G" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     local f untracked=""
-    for f in wasm/lean4-wasm64-release.json wasm/docker/Dockerfile wasm/scripts/tree-stamp.py wasm/mathlib-roots.txt vendor/batteries/Batteries/Tactic/OpenPrivate.lean $(node "$G/scripts/games-manifest.mjs" --list | cut -f10 | grep -v '^-$'); do
+    for f in wasm/lean4-wasm64-release.json wasm/docker/Dockerfile wasm/scripts/tree-stamp.py wasm/mathlib-roots.txt $(node "$G/scripts/games-manifest.mjs" --list | cut -f10 | grep -v '^-$'); do
       git -C "$G" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || untracked="$untracked $f"
     done
     [ -z "$untracked" ] || warn "not tracked by git — a clone would not have them (git add them with the change that needs them):$untracked"
@@ -468,7 +470,7 @@ lane_release() {
 
 # ------------------------------------------------------------------ trees --
 lane_trees() {
-  say "trees: unpack $PACKS (fat + slim), compile lean-i18n + GameServer (+ the vendored Batteries.Tactic.OpenPrivate while the packs lack it) with native64, assemble the game base trees"
+  say "trees: unpack $PACKS (fat + slim), compile lean-i18n + GameServer with native64, assemble the game base trees"
   local p
   for p in $PACKS; do check "$p manifest fetched (release lane)" test -f "$MIRROR/profiles/$p.manifest.json"; done
   check "native compiler unpacked (release lane)" test -x "$LEAN_BIN"
@@ -506,21 +508,8 @@ for d, _, fs in os.walk(lake):
             if filecmp.cmp(p, q, shallow=False): same += 1
             else: bad.append(os.path.relpath(p, lake))
 print(f'{same} Lake facets in both, identical; {len(bad)} differ', bad[:5]); sys.exit(1 if bad else 0)" "$lakedir" "$TREES/lib-tree"
-  [ "$PLAN" = 1 ] || rm -rf "$TREES/lib-tree-gamebase" "$TREES/lib-tree-gamebase-slim" "$PKGS/i18n" "$PKGS/gameserver" "$PKGS/batteries"
+  [ "$PLAN" = 1 ] || rm -rf "$TREES/lib-tree-gamebase" "$TREES/lib-tree-gamebase-slim" "$PKGS/i18n" "$PKGS/gameserver"
   overlay trees "$TREES/lib-tree" "$TREES/lib-tree-gamebase" 0 "$lakedir"
-  # Batteries.Tactic.OpenPrivate (`open private`, imported by GameServer and
-  # by three games' tactic wrappers): the packs shipped it up to Lean 4.34,
-  # inside Mathlib's closure, which no longer holds it at v4.35. Compiled from
-  # the vendored copy (vendor/batteries/README.md) and merged INTO the base
-  # tree, which already holds the Batteries root — only when the packs lack it.
-  local extra_pkgs=()
-  if [ "$PLAN" = 0 ] && [ -f "$TREES/lib-tree/Batteries/Tactic/OpenPrivate.olean" ]; then
-    note "the release's packs ship Batteries.Tactic.OpenPrivate: vendor/batteries is not compiled (it can be deleted)"
-  else
-    compile_pkg trees "$G/vendor/batteries" "$PKGS/batteries" Batteries.Tactic.OpenPrivate "$TREES/lib-tree-gamebase"
-    run trees "$G" -- rsync -a "$PKGS/batteries/" "$TREES/lib-tree-gamebase/"
-    extra_pkgs=("$PKGS/batteries")
-  fi
   compile_pkg trees "$G/vendor/i18n" "$PKGS/i18n" I18n "$TREES/lib-tree-gamebase:$PKGS/i18n"
   # GameServer.RunnerCheck: no game imports it; the games lane's reference-proof check does.
   compile_pkg trees "$G/server" "$PKGS/gameserver" "GameServer GameServer.RunnerCheck" "$TREES/lib-tree-gamebase:$PKGS/i18n:$PKGS/gameserver"
@@ -533,9 +522,12 @@ print(f'{same} Lake facets in both, identical; {len(bad)} differ', bad[:5]); sys
   # writes .lake/gamedata there.
   local rt="$OUT/runner-test"; [ "$PLAN" = 1 ] || { rm -rf "$rt"; mkdir -p "$rt"; }
   docker_run trees "$rt" "LEAN_PATH=$TREES/lib-tree-gamebase" -- "$LEAN_BIN" "$G/server/Test/RunnerGrouping.lean"
-  # The slim game base: the slim packs plus the same Lake / Batteries leaf /
-  # i18n / GameServer oleans without their private facets.
-  overlay trees "$TREES/lib-tree-slim" "$TREES/lib-tree-gamebase-slim" 1 "$lakedir" ${extra_pkgs[@]+"${extra_pkgs[@]}"} "$PKGS/i18n" "$PKGS/gameserver"
+  # The game commands' doc comments must reach the game data (server/Test/DocComment.lean: Lean
+  # 4.36 changed their syntax and every game lost its own docs, silently).
+  docker_run trees "$rt" "LEAN_PATH=$TREES/lib-tree-gamebase" -- "$LEAN_BIN" "$G/server/Test/DocComment.lean"
+  # The slim game base: the slim packs plus the same Lake / i18n / GameServer
+  # oleans without their private facets.
+  overlay trees "$TREES/lib-tree-slim" "$TREES/lib-tree-gamebase-slim" 1 "$lakedir" "$PKGS/i18n" "$PKGS/gameserver"
   if [ "$PLAN" = 1 ]; then note "write $BASE_STAMP: python3 wasm/scripts/tree-stamp.py <record> $PACKS --inputs $BASE_INPUTS"
   else base_stamp > "$BASE_STAMP" || die "cannot write $BASE_STAMP"; note "base trees stamped ($BASE_STAMP)"; fi
 }
@@ -580,11 +572,10 @@ lane_games() {
   local row
   for row in "${ROWS[@]}"; do row_vars "$row"; ensure_source "$R_SRC" "$R_URL" "$R_REV" "$R_PATCH"; done
   # A game's new import is named here, before any compile: wasm/mathlib-roots.txt
-  # must list it, and a module in no pack of this release has to get into the
-  # kernel's list, then its next pack build (wasm/PORTING.md §4). vendor/batteries
-  # is what the trees lane compiles.
+  # must list it, and a module in no pack of this release waits for the kernel's
+  # next Lean import, which copies that file (wasm/PORTING.md §4).
   local scope=(); [ -z "$GAMES" ] || scope=(--games "${SELECTED_NAMES// /,}")
-  run games "$G" -- node "$G/scripts/game-roots.mjs" --check ${scope[@]+"${scope[@]}"} --have "$MIRROR/$LIST_ESSENTIAL" --have "$MIRROR/$LIST_EXTRA" --have "$G/vendor/batteries"
+  run games "$G" -- node "$G/scripts/game-roots.mjs" --check ${scope[@]+"${scope[@]}"} --have "$MIRROR/$LIST_ESSENTIAL" --have "$MIRROR/$LIST_EXTRA"
   for row in "${ROWS[@]}"; do
     row_vars "$row"
     [ "$PLAN" = 1 ] || { rm -f "$TREES/lib-tree-$R_SNAP.stamp"; rm -rf "$PKGS/$R_SNAP"; mkdir -p "$G/$R_SRC/.lake/gamedata"; }
@@ -645,6 +636,33 @@ bake_size_check() { # bake_size_check <pairing key> <index.json>   for the catal
   fi
   [ "$bytes" -le "$R_RESERVE" ] || warn "$R_SNAP raw $bytes bytes > reserveBytes $R_RESERVE: the compactor grew its buffer (host RAM only, output unaffected) — raise reserveBytes in wasm/catalog.json"
 }
+bake_verdict_check() { # bake_verdict_check <bake.log size before this bake> <staging dir>   for the catalog row in R_*, just baked
+  # A Lean failure line in the bake's run (probe.lean's own error, or a runtime PANIC, ABORT,
+  # trap, compactor or uncaught-exception line) makes bake-snapshot print one line
+  # `bake-snapshot: verdict {"verdict":"failed",…}` on stderr (QED64 docs/CLI-CONTRACT.md,
+  # bake-snapshot, "Lean failure lines", D6; since contract 4). Until QED64's flip it still
+  # compresses, indexes and exits 0, so the lane reads the line: the entry it indexed is
+  # dropped (index.json, its per-build copy and the .snapz: after the flip nothing is
+  # indexed either), the raw .snap stays in the bake workspace, and the run stops.
+  if [ "$PLAN" = 1 ]; then note "check: no '^bake-snapshot: verdict ' line in $R_SNAP's bake output (D6: a Lean failure line fails the bake)"; return 0; fi
+  local v; v="$(tail -c +"$(($1 + 1))" "$LOGS/bake.log" | grep -m1 '^bake-snapshot: verdict ' || true)"
+  [ -n "$v" ] || return 0
+  python3 - "$2" "$R_SNAP" "$BUILD_ID" <<'PY' || warn "could not drop $R_SNAP's entry from $2: delete it by hand before the bundle lane"
+import json, os, sys
+d, name, rid = sys.argv[1:]
+for f in ("index.json", f"index.{rid}.json"):
+    p = os.path.join(d, f)
+    if not os.path.exists(p): continue
+    idx = json.load(open(p))
+    for e in [e for e in idx["snapshots"] if e["name"] == name]:
+        z = os.path.join(d, os.path.basename(e["url"]))
+        if os.path.exists(z): os.unlink(z)
+    idx["snapshots"] = [e for e in idx["snapshots"] if e["name"] != name]
+    open(p, "w").write(json.dumps(idx, indent=2, ensure_ascii=False))
+print(f"dropped {name} from {d}")
+PY
+  die "the bake of $R_SNAP printed a Lean failure line (${v#bake-snapshot: verdict }): its entry is not staged — the failure line is in $LOGS/bake.log"
+}
 lane_bake() {
   local idx="$STG/snapshots/index.json"
   # expectedRaw pairing key (bake_size_check): the build id, "+slim" when the
@@ -679,9 +697,11 @@ lane_bake() {
     # reads it, via --workspace). The release's runtime admits the games'
     # legacy (non-`module`) oleans by itself under the wasm target (patch
     # 0030, Lean/Environment.lean importModulesCore): no environment flag.
+    local from=0; [ "$PLAN" = 1 ] || [ ! -f "$LOGS/bake.log" ] || from="$(wc -c < "$LOGS/bake.log")"
     run bake "$QED64_DIR" -- node --stack-size=8192 "$QED64_DIR/pipeline/snapshot/bake-snapshot.mjs" \
       --name "$R_SNAP" --probe "$gprobe" --roots "$roots" --artifact "$ART" --lib "$TREES/lib-tree-$R_SNAP" \
       --reserve "$R_RESERVE" --work "$BAKE_WORK" --out "$STG/snapshots"
+    bake_verdict_check "$from" "$STG/snapshots"
     check "$R_SNAP entry pairs with runtime $BUILD_ID" test "$(index_field "$idx" "$R_SNAP" runtime)" = "$BUILD_ID"
     bake_size_check "$key" "$idx"
   done
