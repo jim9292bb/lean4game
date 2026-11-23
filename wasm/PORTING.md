@@ -272,12 +272,13 @@ with the port that hit it (4.33.0-pre unless marked 4.34):
   imported by GameServer and by NNG4's, ReintroductionToProofs' and Robo's
   `induction`/`cases` wrappers for `open private` of the module-private
   helpers of `Lean.Elab.Tactic.Induction`): it left Mathlib's import
-  closure, so the release's packs dropped it. The trees lane compiles a
-  vendored byte copy (`vendor/batteries/README.md`) into the base trees
-  while the packs lack it; no game or GameServer source changes. (Dropping
-  `open private` does not work: those helpers are `def`s outside the
-  module's `public section`, i.e. private to it, and a legacy file cannot
-  `import all`.)
+  closure, so the release's packs dropped it. Until the next import the
+  trees lane compiled a vendored byte copy into the base trees; no game or
+  GameServer source changed. `wasm/mathlib-roots.txt` names it, so the
+  v4.36 packs ship it again in `mathlib-game-extra` and the copy is gone.
+  (Dropping `open private` does not work: those helpers are `def`s outside
+  the module's `public section`, i.e. private to it, and a legacy file
+  cannot `import all`.)
 - **Lake API drift in a vendored dependency** (lean-i18n, Lean 4.35):
   `Lake.PackageEntrySrc.path` gained `copy : Bool := false`, so a `.path dir`
   pattern is no longer exhaustive ("Missing cases"); `vendor/i18n` matches
@@ -325,13 +326,14 @@ with the port that hit it (4.33.0-pre unless marked 4.34):
 ## 4. The game-only Mathlib pack (formerly `wasm/compat`)
 
 Mathlib modules games import beyond the essential pack come from the
-release's `mathlib-game-extra` pack (721 modules at Lean 4.35, 737 at 4.34;
-roots `Mathlib.Tactic`, `Mathlib.Tactic.{Have,Cases,Generalize}`,
-`Mathlib.Algebra.Order.Ring.Star`, the `*.Star` instances,
-`Mathlib.Analysis.SpecialFunctions.Log.Base`,
-`Mathlib.Tactic.NormNum.Prime` — `lists/extra-selection.json`), compiled
-by the fork from Mathlib `v4.35.0` with the same native compiler as the
-essential pack, under their real module names. The trees lane unpacks it
+release's `mathlib-game-extra` pack (746 modules at Lean 4.36, 721 at 4.35,
+737 at 4.34; since 4.36 its roots are `wasm/mathlib-roots.txt`, below; until
+4.35 the kernel's own list: `Mathlib.Tactic`,
+`Mathlib.Tactic.{Have,Cases,Generalize}`, the `*.Star` instances, … —
+`lists/extra-selection.json`), compiled by the fork from Mathlib at the
+release's tag with the same native compiler as the essential pack, under
+their real module names. At 4.36 `Mathlib.Tactic.{Have,Cases}` and
+`Mathlib.Tactic.NormNum.Prime` are essential roots. The trees lane unpacks it
 into the same trees as the essential pack, so a game's unmodified
 `import Mathlib.Tactic.Have` or `import Mathlib.Tactic` resolves.
 
@@ -341,26 +343,27 @@ compile: every catalog game, GameServer and lean-i18n, each walked from the
 root its compile starts at, so a file nothing imports does not count. It lists
 every module they import directly and do not build themselves, other than
 core's (`Init`, `Lean`, `Std`, `Lake`), with who imports it: 91 modules on
-2026-11-03, 82 of them in the essential pack, 8 in `mathlib-game-extra`, and
-`Batteries.Tactic.OpenPrivate` from `vendor/batteries`. The games lane runs its
+2026-11-03 (then 82 in the essential pack, 8 in `mathlib-game-extra` and
+`Batteries.Tactic.OpenPrivate` in none: `vendor/batteries` until 4.36). In the
+v4.36 release (2026-11-23) all 91 resolve: 85 in `mathlib-essential`, 6 in
+`mathlib-game-extra`, `Batteries.Tactic.OpenPrivate` among them. The games lane runs its
 `--check` once the sources are in place and before any compile. Regenerating
 needs every catalog game's checkout under `games-src/` (`--games-src` to read
 them from elsewhere). `wasm/build-from-source.sh --lanes games` with no `--games`
 clones them all, once the release and trees lanes have run, then stops at this
 check if the file is stale; with `--games` it clones only those. The file is what
-lean4game hands the kernel. How the kernel consumes it is the kernel's decision,
-and until the kernel adopts it, the kernel's own
-`wasm64-build/mathlib-extra-roots.txt` decides what the pack holds (`wasm/KERNEL.md`,
-"What the games need from the packs").
+lean4game hands the kernel: since its v4.36 import the kernel copies the pushed file
+byte for byte over its `wasm64-build/mathlib-extra-roots.txt`, the
+`mathlib-game-extra` roots (`wasm/KERNEL.md`, "What the games need from the packs").
 
 **What a new game import costs.**
 
 - A module some pack of the pinned release holds: rerun
   `node scripts/game-roots.mjs` and commit the file. The lane refuses until then.
 - A module in no pack: the lane stops before compiling and names it;
-  regenerating does not quiet it. Someone has to get the module into the kernel's
-  list: its next pack build reads that list, not this file. Until a release
-  carries the module, drop the import if no level uses it (§1), or the game waits.
+  regenerating does not quiet it. Regenerate and push the file: the kernel's next
+  Lean import copies it, and that release's packs carry the module. Until then,
+  drop the import if no level uses it (§1), or the game waits.
 
 Until Lean 4.34 (branch `lean-v4.34`, 2026-10-06) this was `wasm/compat/`:
 seven modules (805 Lean lines — `Have` from v4.23.0, the full `de3a9cf`
@@ -465,8 +468,15 @@ only in editor mode; the typewriter shows the Next button instead).
    GameServer, and run `server/Test/RunnerGrouping.lean` (seconds, no
    Mathlib): a long proof must show the same with `Runner`'s blocks and
    without, including the difficulty-2 cut, `;` on a block boundary and a
-   long nested bullet. It passes when `lean` exits 0; a failure stops the
-   lane before it stamps the base trees. For a new game or new imports,
+   long nested bullet; then `server/Test/DocComment.lean`: the game
+   commands' doc comments (`TacticDoc`, `TheoremDoc`, `Statement`, …) must
+   reach the game data (Lean 4.36 changed the doc comment syntax and
+   GameServer's reader returned "" for every comment, silently: every game
+   lost its own docs and statement texts). Each passes when `lean` exits 0;
+   a failure stops the lane before it stamps the base trees. After the
+   games lane, compare each game's `.lake/gamedata` with the tracked
+   `client/public/data/<game id>`: a toolchain bump should change only
+   Lean's own docstrings. For a new game or new imports,
    regenerate the roots next, which needs every checkout (§4): `wasm/build-from-source.sh --lanes
    games` with no `--games` clones what is missing and stops at the check (if the
    file is not stale it goes on to compile every game: stop it there), then `node
@@ -497,7 +507,11 @@ only in editor mode; the typewriter shows the Next button instead).
    and runs every catalog probe of the row twice — on the snapshot through
    the browser's load path (`snapshot-probe --via-mem`, which also proves
    the environment cache is hit) and natively — each must close with no
-   message on both, and the negative control must be rejected on both. Paste the printed raw size into `expectedRaw`. An existing
+   message on both, and the negative control must be rejected on both. A
+   Lean failure the bake itself only reports — QED64's D6 line
+   `bake-snapshot: verdict {…}` on stderr, with the entry still indexed and
+   exit 0 — makes the lane drop that entry and its `.snapz` and stop, naming
+   the verdict (since the Lean 4.36 port). Paste the printed raw size into `expectedRaw`. An existing
    `games-src` checkout that is not `source.rev` + the patch is refused
    (delete it after re-cutting a patch; the lane clones it again), and a
    per-game tree compiled from other inputs than the pinned record and row
@@ -509,22 +523,53 @@ only in editor mode; the typewriter shows the Next button instead).
    `node /Users/fawadhaider/code/wasm64-lean-fable/qed64/work/games-smoke.mjs http://localhost:3006`
    (a fresh profile = the cold first visit; pass a profile dir to measure
    the warm path), then play a few levels by hand, including one hint/doc
-   in a translated UI language. Once, at the first bake that includes
-   `Runner`'s blocks (2026-11-06; any bake, even of one game; if it leaves
-   logic out, at the first bake of logic): logic IffTactic/5 with the
-   level's own 92-line proof must complete step by step, and again when the
-   completed level is reopened in a new browser (`wasm/UX-PARITY.md`,
-   "Logic IffTactic/5's stack limit"). Typing it by hand is fine; the
-   2026-11-03/05 runs used the harness in the main checkout's
-   `work/arch-impl-2026-11-02/followups/iff5/` (not in git). If it fails, do
-   not stage logic's new snapshot. Once it passes, record the result in
-   UX-PARITY and replace this sentence with its date.
+   in a translated UI language. The first bake with `Runner`'s blocks
+   passed the logic IffTactic/5 check on 2026-11-23 (Lean 4.36, runtime
+   `wasm64-24f92aa50d027c97`, `logic.93d4b966273a200d`): the level's own
+   92-line proof completed step by step in the typewriter and again when
+   the completed level was reopened in a new browser (`wasm/UX-PARITY.md`,
+   "Logic IffTactic/5's stack limit"). At each Lean import, re-run the
+   levels near the browser's stack limit in a browser (the sweep cannot see
+   them, below): that check, NNG4's deep `decide`, and the levels
+   UX-PARITY lists as stopping at the stack error.
 5. Review and commit locally (never push): `wasm/catalog.json`,
    `client/public/{api/games,data/<id>,i18n/<id>,snapshots/index.json}`,
    the patch. `scripts/deploy-app.sh` refuses a tree missing any listed game's
    `game.json` or `api/games`.
 6. Publish: `wasm/DEPLOY.md` ("Adding a game" for the order, "Rollback" for
    undoing it).
+
+**The all-level sweep** (every Lean import and runtime release, after step
+2's bakes and before step 3; the kernel and QED64 sessions run it the same
+way on a candidate's build). `scripts/sweep/sweep.mjs` checks every level's
+reference proof (`GameServer.RunnerCheck.referenceProof`, as the grouping
+check takes it) as a `Runner` document in the browser's shape, one document
+per world at difficulty 0, natively against the fat compile tree and on the
+staged snapshot through `snapshot-probe --via-mem`, and classifies each
+level: pass, w (completes with warnings on both), a (wasm-only failure), b
+(fails on both), c (crash, abort or stack exhausted), d (native-only
+failure), x (not checked). It reads only `wasm/out` and the game sources;
+on a shared host the wasm step goes under the browser lock, one hold:
+
+    node scripts/sweep/sweep.mjs extract && node scripts/sweep/sweep.mjs native
+    with-browser-lock.sh lean4game node scripts/sweep/sweep.mjs wasm
+    node scripts/sweep/sweep.mjs report --baseline <previous sweep.json>
+
+Output: `wasm/out/sweep/{sweep.json,SUMMARY.md}`; `report` exits 1 on any
+a, c, d or x level. Keep the previous `sweep.json` to compare against. The
+header of `sweep.mjs` has the inputs, flags and classes. A pass there is not
+a browser verdict for a level near the stack limit (Node gives the wasm
+engine more stack than a browser's worker). The Lean 4.36 run (2026-11-23;
+`work/v436/sweep.json` in the main checkout, the next run's `--baseline`):
+826 levels, pass 811, w 2, a 0, b 13, c 0, d 0, x 0. Known defect, to fix
+at the next import: `referenceProof` takes the first `Statement` of a level's
+file (`break` in `server/GameServer/RunnerCheck.lean`), while the level's goal
+is the last one's (`Statement` overwrites it, `Commands.lean`
+`modifyCurLevel`). Only RAG Lecture14/1 has two (a helper first), so the
+sweep reports it as (b) and the grouping check compares the helper's proof
+there; with the last `Statement` it passes on both sides (812 / 2 / 0 / 12 /
+0, the 4.35 counts). The fix is an edit under `server/GameServer`, which
+needs the trees, games and bake lanes again.
 
 Machine lessons from the 2026-09-11 batch (seven ports compiled on one
 Mac's Docker VM):
@@ -599,6 +644,25 @@ the 826 model solutions natively and on the snapshots (`wasm/UX-PARITY.md`,
 TestGame (6 modules, 26 s): 545,144,253 B raw (−1.5 %), 148,334,432 B
 transfer.
 
+Lean 4.36 (branch `lean-v4.36`, 2026-11-23, toolchain release
+`lean-v4.36.0-e4ef493`, runtime `wasm64-24f92aa50d027c97`, Mathlib `v4.36.0`
+`fc4f59e577`, Emscripten 7.0.0): every game ends with a **Lean 4.36** note.
+All ten compile with the release's native compiler, no failure and no
+deprecation warning, after one GameServer fix (the doc-comment reader, §7
+step 2: without it every game silently lost its own docs and statement texts)
+and four re-cut patches (nng4, knights, rag, robo). Every bake is 1.9–3.4 %
+smaller than its 4.35 bake (raw; transfer 1.3–2.9 %). Every catalog probe (24)
+closes with no message on its snapshot and natively, and every negative control
+is rejected on both. `Runner`'s grouping is live with these bakes: every game's
+reference-proof check passes (counts per game below). The all-level sweep (§7):
+826 levels, (a) 0, (c) 0, identical messages natively and on wasm. In the
+browser (`wasm/UX-PARITY.md`, "Lean 4.36 on the toolchain release"): deep
+recursion needs about 18 KiB more stack than on 4.35, so levels near the
+browser's stack limit stop on as many or more lines, and Robo Babylon/7 now
+stops there in most runs. TestGame (6 modules, 24 s, 3 levels identical):
+530,782,381 B raw (−2.6 %), 144,102,492 B transfer, `sha256:a4bb47b383e31b6c…`;
+five Lean core docstrings in its data changed (it has no docs of its own).
+
 ### NNG4 — hhu-adam/NNG4
 
 - Upstream: <https://github.com/hhu-adam/NNG4> @ `360d797` (the row keeps
@@ -642,6 +706,7 @@ transfer.
   first 4.34 runtime), 155,458,190 B transfer; `SNAPSHOT PROBE PASS`,
   native probe clean, negative control rejected.
 - Lean 4.35 (2026-10-23, branch `lean-v4.35`, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): no source change, patch unchanged. Its `Game/Tactic/{MathlibCases,Induction}.lean` import `Batteries.Tactic.OpenPrivate`, which the v4.35 packs no longer ship; the trees lane compiles the vendored copy (`vendor/batteries/`), so nothing in the game changes. 113/113 modules (262 s), no warning. Bake: 571,686,925 B raw slim (−0.6 % against 4.34), 155,458,190 → 155,205,162 B transfer, `sha256:d45f2982ffc7562a…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control and `probe2` all behave.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): patch re-cut for Mathlib v4.36's `contrapose!`, which now warns "`push Not` made no progress on the goal" when `contrapose` has already removed the negations (Mathlib's push went from `.silent` to `.warning`). Algorithm 7 teaches `contrapose! h` on `m ≠ n → succ m ≠ succ n`, exactly that case, so its model proof and a player following the hint ended "completed with warnings". New `Game/Tactic/Contrapose.lean` (imported by `Game/Metadata.lean`) adds a `contrapose!` rule, tried before Mathlib's, that runs the same `contrapose` and push silently, as at v4.35; nothing a player types or reads changes (a design choice: the alternative is to teach plain `contrapose`). The re-cut drops the first cut's 8,295-line `.pot` hunk (13,359 bytes, 9 files). `Batteries.Tactic.OpenPrivate` now comes from the pack. 114/114 modules (292 s), no warning, gamedata identical to 4.35's; reference-proof check 79 levels identical. Bake: 558,002,069 B raw slim (−2.4 %), 151,176,539 B transfer, `sha256:1c7996f8c636036a…`; every probe (`probe`, `probe2`) behaves. Sweep: 79/79 pass. Browser: the deep `decide` line (Fin 40) stops on its line with the stack error, now tagged `wasm.stackExhausted` and followed by QED64's note, the checker stays up and the next proof completes (the kernel's D3b check).
 
 ### STG4 — djvelleman/STG4
 
@@ -698,6 +763,7 @@ transfer.
   same behaviour (`push_neg`, `push_neg at h`); the six levels above now
   complete.
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): no source change, patch unchanged (Mathlib `v4.35.0`'s `push_neg` still logs its deprecation, so the wrapper stays). 62/62 modules (204 s), no warning. Bake: 663,665,797 B raw slim (−0.9 %), 180,766,754 B transfer, `sha256:48ccba5a8be93e36…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control, `probe2` and `probe3` (Complement 4 with `push_neg`) all behave.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): no source change, patch unchanged (the `push_neg` wrapper stays). 62/62 modules (188 s), no warning, gamedata identical to 4.35's; reference-proof check 51 levels identical. Bake: 649,630,893 B raw slim (−2.1 %), 176,917,049 B transfer, `sha256:e814a3c8562ce693…`; `probe`, `probe2`, `probe3` behave. Sweep: 51/51 pass.
 
 ### ReintroductionToProofs — emilyriehl/ReintroductionToProofs
 
@@ -744,6 +810,7 @@ transfer.
   `wasm64-57ae00dc5f6ce958`: 569,043,773 B raw slim (+1.1 %), 153,935,953 B
   transfer; `SNAPSHOT PROBE PASS`, native probe clean, negative control rejected.
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): still no patch. `Game/Metadata/Tactic/Induction.lean` imports `Batteries.Tactic.OpenPrivate` (the `open private` of `getElimNameInfo`, `generalizeTargets`, `generalizeVars`, module-private in `Lean.Elab.Tactic.Induction`), served by the lane's vendored copy. 185/185 modules (449 s), no warning. Bake: 565,917,437 B raw slim (−0.5 %), 153,741,634 B transfer, `sha256:07da70bf9ac61b41…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control and `probe2` all behave.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): still no patch; `Batteries.Tactic.OpenPrivate` now comes from the pack. 185/185 modules (443 s), no warning, gamedata identical to 4.35's; reference-proof check 158 levels identical. Bake: 552,118,765 B raw slim (−2.4 %), 149,617,000 B transfer, `sha256:63b521c9890bf74f…`; `probe`, `probe2` behave. Sweep: 158/158 pass.
 
 ### KnightsAndKnaves — JadAbouHawili/KnightsAndKnaves-Lean4Game
 
@@ -808,6 +875,7 @@ transfer.
   75/75 modules (250 s). Bake on `wasm64-57ae00dc5f6ce958`: 731,165,541 B
   raw slim (+0.4 %), 199,307,181 B transfer; `SNAPSHOT PROBE PASS`, native probe clean, negative control rejected.
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): patch re-cut for one defect, live on 4.34 too: the DSL world (`dsl_KnightsAndKnaves`) and the set-theory world (`settheory_knightsknavesfoundation`) each declared `knight_or_knave` (`A` / `A with h₁ h₂`), `knight_interp` and `knave_interp` (bare / `at h` / `at *`) with their own `macro`; the browser checks every level in the whole-`Game` environment, where the parser returned both syntaxes and Lean ran the set-theory one, so DSL levels 1 and 3–14 failed with their own model proofs ("`rcases` failed: `x✝ : ?m.4` is not an inductive datatype", "`simp` made no progress"). New `Game/LevelLemmas/knightsknaves_tactic_syntax.lean` declares each syntax once (with docstrings); both worlds import it and keep their expansions as `macro_rules`, which Lean tries in turn (§3, "Two worlds that declare the same tactic syntax"). Nothing a player types changes; the DSL levels now complete. 76/76 modules (244 s), 93 warnings (the 101 before minus 8 "missing tactic documentation" for those tactics), no deprecation; gamedata byte-identical to the first 4.35 compile, whose only tracked change was `doc__Tactic__grind.json` (the core docstring's reference-manual link now names 4.35.0). The `deriving DecidableEq, Fintype` enums were rechecked against the new defeq guard (lean4#14624): with the patch's `set_option backward.isDefEq.respectTransparency false in` both derive, and `Fintype.card Inhabitant = 2`, `Finset.univ = {A, B}`, `Fintype.card Inhabitant' = 3` hold by `decide` natively and on the snapshot (the browser's `.server` imports; `card = 3` is refuted there by `decide`); without the option both still fail exactly as on 4.34 ("Tactic `rewrite` failed … not type-correct under the `implicit` transparency level"). Bake: 724,048,693 B raw slim (−1.0 %), 198,243,195 B transfer, `sha256:ab5bbdc3a72773bc…` (the first 4.35 bake, before the re-cut: 724,124,853 B, `3a1e90c54929e063`). The row gained `probe3` (DSL 1, `knight_or_knave … with`), `probe4` (DSL 3, `knight_interp`) and `probe5` (SetTheory 1, the other world's `knight_or_knave`); all five probes close with no message on the snapshot and natively, the negative control is rejected on both. The all-level sweep after the re-cut: the DSL world's 13 failures are gone natively (the other five world documents print byte-identical output), and in the browser DSL 1's model proof reads "Level completed! 🎉".
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): patch re-cut (15,920 bytes) in `settheory_knightsknavesfoundation`: a stray `#check Finset.instUnion` commented out (Mathlib v4.36 has no such constant: `∪` on `Finset` is its `Max` instance) and an `example` about `Xor'` uses `Xor` (the deprecated alias is deleted). Nothing a player sees. The `deriving Fintype` option is still needed: with it both enums derive and `Fintype.card Inhabitant = 2`, `Finset.univ = {A, B}` and `Fintype.card Inhabitant' = 3` hold by `decide` natively; without it both still fail. 76/76 modules (251 s), 93 warnings, all the 4.35 upstream-authoring kinds; reference-proof check 59 levels identical. Gamedata: every game doc identical; 11 Lean/Mathlib docstring fallbacks changed (Lean's own new text, e.g. `grind`). Bake: 710,136,573 B raw slim (−1.9 %), 194,827,122 B transfer, `sha256:e3949e5b6a5f2419…`; `probe` to `probe5` behave. Sweep: 58 pass, 1 with warnings (KnightsAndKnaves2/8's `#check` lines, kept by decision).
 
 ### NumberTheoryGame — k88-b/NumberTheoryGame
 
@@ -871,6 +939,7 @@ transfer.
   (lean4game-logic, which imports the same umbrella, grew the same way;
   LinearAlgebraGame's Tutorial levels by +28 %).
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): no source change, no patch. 66/66 modules (351 s; 1,022 s on 4.34), the same 6 warnings. Bake: 1,263,706,005 B raw slim (−1.1 %), 361,314,473 B transfer, `sha256:3348e313e1e88224…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control and `probe2` all behave.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): no source change, no patch. 66/66 modules (344 s), the same 6 warnings, gamedata identical to 4.35's; reference-proof check 50 levels identical. Bake: 1,226,984,381 B raw slim (−2.9 %), 356,586,351 B transfer, `sha256:528c63c25e84b758…`; `probe`, `probe2` behave. Sweep: 50/50 pass. Browser: LinCong/11 completes (thread-growth lane).
 
 ### RealAnalysisGame — AlexKontorovich/RealAnalysisGame
 
@@ -1023,6 +1092,7 @@ transfer.
   it in Lecture3, 4, 8, 17, 20, 22 and L3Pset 4). They are unchanged by user
   decision; their stack use in the browser was not measured.
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): patch unchanged. 187/187 modules (858 s), no deprecation. The build now echoes every warning (`compile-pkg.py`): 97 — the 24 `declaration uses sorry` and 2 i18n backslash warnings recorded above plus 71 `MakeGame` "No world introducing X" (upstream authoring, never counted before). Bake: 999,811,797 B raw slim (−1.5 %), 280,800,504 B transfer, `sha256:1543a662b845afc1…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control, `probe2` and `probe3` (Lecture10 1 without `bound`) all behave; the browser stack margin of Lecture10 1 was not re-measured here.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): patch re-cut (223,756 bytes). Mathlib v4.36's real arithmetic is no longer irreducible (`Mathlib/Basic/Real/Basic.lean`: `private irreducible_def` → `@[no_expose] private def`), so a unification that failed fast now unfolds to Cauchy sequences, and three model proofs' `bound` steps timed out at `isDefEq` (200000 heartbeats). Each is replaced with tactics the level already unlocks; statements, hints and inventories are unchanged: L10Pset 4 (`have f2 : a = c ∘ σ := by bound` → the limit of `c ∘ σ` from `SubseqConv`, moved to `a` through `f1`), Lecture15 1 (`field_simp; bound` → `field_simp; linarith [hN2, f4'', hε']`, and f5'', f2'', plus the `hε'` cast fact in the second half) and Lecture17 4 (`field_simp; bound` → `field_simp; linarith`). A player's own `bound` can now time out where 4.35 answered; Lecture10/2's two `bound` steps still complete in the browser. 187/187 modules (846 s), 97 warnings (24 `sorry`, 72 "No world introducing", 1 i18n), no deprecation; reference-proof check 138 levels identical, L24Pset/2 skipped (no `Statement`). Bake: 966,851,765 B raw slim (−3.3 %), 274,505,286 B transfer, `sha256:c6b7e3aa77847e33…`; `probe`, `probe2`, `probe3` behave. Sweep: 125 pass, 1 with warnings (L8Pset/3), 13 (b): the ten upstream `sorry` levels, Lecture22/3 and L24Pset/2 as at 4.35, and Lecture14/1, an extraction defect (§7, the sweep paragraph). Browser: Lecture10/1 25/25 and Lecture10/2 complete; Lecture15/1 stops at stack errors on 9 lines with the new model proof (the old proof on 19, against 8 on 4.35) and Lecture24/3 on 4-6 (4.35: 2-4), with 8 more `linarith`/`ring_nf` errors after the stack-errored block that native Lean and the sweep do not show; both stay known limits (user decision 2026-11-03).
 
 ### Robo — hhu-adam/Robo
 
@@ -1080,6 +1150,7 @@ transfer.
   189/189 modules (1,146 s). Bake on `wasm64-57ae00dc5f6ce958`:
   1,012,231,501 B raw slim (+1.0 %), 283,000,792 B transfer; `SNAPSHOT PROBE PASS`, native probe clean, negative control rejected.
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): patch re-cut — `Game/Metadata/FromMathlib.lean` imports `Mathlib.Order.SuccPred.Int`, `Mathlib.Algebra.Order.Star.Int` and `Mathlib.Algebra.Order.Star.Rat` instead of the `Mathlib.Data.Int.SuccPred`, `Mathlib.Data.Int.Star` and `Mathlib.Data.Rat.Star` shims (each exactly `public import` of its replacement; one deprecation warning each before). `Game/Metadata/Tactic/Induction.lean`'s `Batteries.Tactic.OpenPrivate` comes from the lane's vendored copy. 189/189 modules (832 s), the same 31 warnings, no deprecation. Bake: 997,790,909 B raw slim (−1.4 %), 280,304,343 B transfer, `sha256:92ce7e2103d5f6ba…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control and `probe2` all behave. Nothing a player sees changes.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): patch re-cut (7,081 bytes, 4 files) for two model proofs; the hint texts are unchanged, which leaves both levels misleading for players (**user decision pending**). Quantus/9: `Nat.not_odd_iff_even` is a `push` lemma in Mathlib v4.36, so `push Not` already turns `¬Odd` into `Even`; the dead-end branch `unfold Odd` and the step `rw [not_odd_iff_even]` after `use n` are removed. The level completes, but the dialogue still says to use `not_odd_iff_even`, and that `rw` now fails ("did not find an instance of the pattern"); `attribute [-push]` is not available (Mathlib's `push` attribute registers no erase). Cantor/10: `Set` is a structure in Mathlib v4.36 (`Set.ofPred`/`Set.Mem`), so `f : A → Set A` no longer unifies with `cantor_diagonal`'s `A → A → Y`; the model proof first proves `Surjective (fun a b ↦ b ∈ f a)` and applies `cantor_diagonal` to that, while the level's premise ("view `Set A` as `A → Prop`") and its hint `apply cantor_diagonal at {hf}` fail for a player. Options: rewrite the hint and dialogue keys (en/de/es/zh), restate Cantor/10 on `A → (A → Prop)`, or accept. 189/189 modules (791 s), 33 warnings (31 at 4.35: the two more are `#min_imports` output at compile time), no deprecation; reference-proof check 156 levels identical; gamedata: 3 Lean/Mathlib docstring fallbacks changed. Bake: 964,096,813 B raw slim (−3.4 %), 273,731,314 B transfer, `sha256:12176621e1fb1475…`; `probe`, `probe2` behave. Sweep: 156/156 pass. Browser: Euklid/4 stops at stack errors on lines 8, 24 and 26, as on 4.35; **Babylon/7, which completed on 4.35 (2 of 2), now stops at a stack error at `· rw [hd]` (proof line 12) in most runs** (3 of 3 targeted, 4 of 5 thread-growth runs): about 18 KiB more stack per deep recursion. Whether it joins the 2026-11-03 list of known stack-limited levels or gets a re-ported model proof is the user's decision (a player writing the natural proof meets the same limit either way).
 
 ### lean4game-logic — Trequetrum/lean4game-logic
 
@@ -1123,6 +1194,7 @@ transfer.
   835,310,405 B), 364,270,851 B transfer (+57.5 %) — the umbrella's
   closure, as for NumberTheoryGame; `SNAPSHOT PROBE PASS`, native probe clean, negative control rejected.
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): no source change, patch unchanged. 103/103 modules (539 s), the same 2 warnings. Bake: 1,263,266,405 B raw slim (−1.1 %), 361,131,525 B transfer, `sha256:2a2f6c7bc14a7dd1…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control and `probe2` all behave.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): no source change, patch unchanged. 103/103 modules (554 s), the same 2 warnings, gamedata identical to 4.35's; reference-proof check 88 levels identical, IffTactic/5's 92-line proof (now in `Runner`'s blocks) among them. Bake: 1,226,548,845 B raw slim (−2.9 %), 356,410,503 B transfer, `sha256:93d4b966273a200d…`; `probe`, `probe2` behave. Sweep: 88/88 pass. Browser (PORTING §7 step 4's first-bake check, passed 2026-11-23): IffTactic/5's own 92 lines complete step by step in the typewriter (92/92, 102 s, heap 1880 → 2008 MiB, 0 deaths; on 4.35 they stopped at step 80) and again when the completed level is reopened in a new browser (3.4 s, 0 stack errors). In editor mode, fast typing above the completed proof runs the checker's heap to the 3072 MiB cap (4 of 4 runs): one restart, and the level stays completed (`wasm/UX-PARITY.md`).
 
 ### LinearAlgebraGame — ZRTMRH/LinearAlgebraGame
 
@@ -1225,3 +1297,4 @@ transfer.
   998,558,821 B), 364,958,176 B transfer (+30.3 %) — upstream's umbrella
   (the Tutorial levels' `import Mathlib.Tactic`); `SNAPSHOT PROBE PASS`, native probe clean, negative control rejected.
 - Lean 4.35 (2026-10-23, `lean-v4.35.0-b081e7c` (runtime `wasm64-36d7f415704473d9`)): no source change, patch unchanged (Mathlib.Data.Array.Defs and Mathlib.Tactic.Recall, gone at v4.35, appear only in comments). 55/55 modules (263 s), the same 24 warnings. Bake: 1,265,726,077 B raw slim (−1.1 %), 361,833,154 B transfer, `sha256:fe55552ee963523f…`; wasm probe (`--via-mem`; the browser's document, `RUNNER_PRELUDE` included), native `Runner` probe and negative control and `probe2` all behave.
+- Lean 4.36 (2026-11-23, `lean-v4.36.0-e4ef493` (runtime `wasm64-24f92aa50d027c97`)): no source change, patch unchanged. 55/55 modules (269 s), the same 24 warnings, reference-proof check 43 levels identical; gamedata: one Lean docstring fallback differs by a trailing space. Bake: 1,228,786,461 B raw slim (−2.9 %), 357,071,910 B transfer, `sha256:523f6c83e9802d87…`; `probe`, `probe2` behave. Sweep: 43/43 pass. Browser: InnerProductWorld/2 completes in 21.3 s (4.35: 23.2 s), LinearIndependenceSpanWorld/9 completes (thread-growth lane).

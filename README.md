@@ -12,7 +12,7 @@ the one that deploys.
 
 ## What "no server" means
 
-- **Lean runs in the tab.** Lean 4.35.0, compiled to 64-bit WebAssembly
+- **Lean runs in the tab.** Lean 4.36.0, compiled to 64-bit WebAssembly
   (Memory64), checks your proof in Web Workers inside the page, against the game's
   environment (the game, GameServer and Mathlib), which is downloaded as data. What
   you type stays on your computer, and your progress is saved in your browser's
@@ -20,8 +20,8 @@ the one that deploys.
 - **The host only serves files.** A Cloudflare Worker and R2 serve the page and
   its downloads and answer only `GET` and `HEAD`. No Lean process runs there.
 - **The first visit downloads, later visits start in seconds.** The checker is
-  106 MB, once. Each game's environment is a further 154-362 MB, which unpacks to
-  0.6-1.3 GB and stays in browser storage. A level you have played reloads with
+  110 MB, once. Each game's environment is a further 150-357 MB, which unpacks to
+  0.55-1.23 GB and stays in browser storage. A level you have played reloads with
   the network off.
 - **What you need.** A recent desktop Chrome or Edge and a few GB of free memory.
   Firefox has the WebAssembly features this needs, and QED64 runs in it, but this
@@ -33,15 +33,16 @@ the one that deploys.
   steps fail here although native Lean accepts them: Lean reports "the WebAssembly
   runtime's stack is exhausted" on the line, or checking pauses with "Lean ran out
   of the browser's stack". This includes the reference proofs of RAG Lecture15/1
-  and Lecture24/3 and Robo Euklid/4; [wasm/UX-PARITY.md](wasm/UX-PARITY.md) lists
-  the cases found.
-- Logic IffTactic/5 meets that stack limit too: played step by step, the author's
-  92-line proof stops at step 80 (`intro ⟨p, q, nr⟩`). A version that splits that
-  step into three plain steps completes. A completed long proof reopened in a new
-  browser can show a stack error, though the level stays marked completed
-  ([wasm/UX-PARITY.md](wasm/UX-PARITY.md)). A change for this (GameServer checks
-  a proof of more than 40 top-level tactics in blocks of 20) is in the source. It
-  reaches logic with logic's next bake, where it is first checked in a browser.
+  and Lecture24/3 and Robo Euklid/4, and, since Lean 4.36 (which needs a little
+  more stack), Robo Babylon/7 in most runs; [wasm/UX-PARITY.md](wasm/UX-PARITY.md)
+  lists the cases found. Such an error carries a note saying that the step was
+  not checked, so it does not read as a mistake in your proof, and the level is
+  not marked completed.
+- Long proofs: GameServer checks a proof of more than 40 top-level tactics in
+  blocks of 20, so Logic IffTactic/5's 92-line proof completes, step by step and
+  when reopened. Typing fast in editor mode above such a long completed proof can
+  run the checker out of memory: it restarts, and the level stays completed
+  ([wasm/UX-PARITY.md](wasm/UX-PARITY.md)).
 - Games are compiled and packed ahead of time, so this site cannot load a game
   from a URL the way upstream's server can.
   [wasm/PORTING.md](wasm/PORTING.md) describes how a game is ported.
@@ -52,7 +53,7 @@ the one that deploys.
 | --- | --- |
 | [lean4game, `wasm64-port`](https://github.com/FawadHa1der/lean4game/tree/wasm64-port) (this one) | The game interface, the catalog of nine games (plus a test game) with their ports, the build and the site |
 | [QED64](https://github.com/FawadHa1der/QED64) | The library that runs Lean in a web page: workers, the language-server relay, environment snapshots. A git dependency, pinned by commit in `client/package.json` |
-| [lean4, wasm64 fork](https://github.com/FawadHa1der/lean4/tree/qed64-wasm64) | Lean built for wasm64 on branch `qed64-wasm64`: the runtime and library packs, published as toolchain releases (today [`lean-v4.35.0-b081e7c`](https://github.com/FawadHa1der/lean4/releases/tag/lean-v4.35.0-b081e7c)) |
+| [lean4, wasm64 fork](https://github.com/FawadHa1der/lean4/tree/qed64-wasm64) | Lean built for wasm64 on branch `qed64-wasm64`: the runtime and library packs, published as toolchain releases (today [`lean-v4.36.0-e4ef493`](https://github.com/FawadHa1der/lean4/releases/tag/lean-v4.36.0-e4ef493)) |
 | [lean4game, upstream](https://github.com/leanprover-community/lean4game) | The original game engine and interface |
 
 `server/` (GameServer) is compiled into each game's environment, so it runs in
@@ -79,7 +80,7 @@ To play locally, fetch the runtime and the game snapshots from the live site
 before that build, then serve it:
 
 ```bash
-node scripts/fetch-artifacts.mjs     # the runtime and all ten games, 2.6 GB (--only nng4 for one game: 260 MB)
+node scripts/fetch-artifacts.mjs     # the runtime and all ten games, 2.5 GB (--only nng4 for one game: 260 MB)
 npm --workspace client run build     # copies them into client/dist
 node scripts/serve-dist.mjs          # http://localhost:3006 with the COOP/COEP headers the worker needs
 ```
@@ -94,7 +95,7 @@ for this build"; rerunning the fetch and the build adds them.
 
 The Lean toolchain is not built here: the game pins one **toolchain
 release** of the kernel fork (github.com/FawadHa1der/lean4,
-`lean-v4.35.0-b081e7c`: Lean 4.35.0, runtime `wasm64-36d7f415704473d9`) —
+`lean-v4.36.0-e4ef493`: Lean 4.36.0, runtime `wasm64-24f92aa50d027c97`) —
 the root `package.json` devDependency `lean4-wasm64` (the release's tools
 tgz) and `wasm/lean4-wasm64-release.json` (a byte copy of its
 `release.json`: id, self-digest, runtime build id, kernel patch, packs,

@@ -30,8 +30,8 @@ library's rules (a re-cut `-r<N>` id is accepted).
 | Piece | Where | Size |
 |---|---|---|
 | App shell (`client/dist` minus artifact dirs) and the site's two indexes (`/snapshots/index.json`, `/profiles/index.json`) | Workers static assets, `wasm/out/deploy` | ~127 MB, ~2,200 files, largest 22.9 MiB (cap 25 MiB) |
-| Lean runtime chunks, Lean core pack (`/runtime/*`, `/profiles/*`) | R2 bucket `qed64-artifacts`, prefix `lean4-wasm64/<release id>/`: the lean4 fork's toolchain release, shared with the QED64 editor and the widgets showcase, uploaded once by the release owner | runtime 106 MB, core pack 119 MB |
-| Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.5 GB on the wire (each game is downloaded only when first played) |
+| Lean runtime chunks, Lean core pack (`/runtime/*`, `/profiles/*`) | R2 bucket `qed64-artifacts`, prefix `lean4-wasm64/<release id>/`: the lean4 fork's toolchain release, shared with the QED64 editor and the widgets showcase, uploaded once by the release owner | runtime 110 MB, core pack 120 MB (Lean 4.36) |
+| Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.4 GB on the wire at Lean 4.36 (each game is downloaded only when first played) |
 
 Two owners, two prefixes (the release's hosting rules,
 `wasm64-build/js/formats/HOSTING.md` in the lean4 fork). The release id and
@@ -75,9 +75,10 @@ inert in R2 until the deploy of the index that names it.
    **published on GitHub** before the branch that pins it reaches
    `wasm64-port`: the root devDependency `lean4-wasm64` is the release's
    GitHub tgz, and `.github/workflows/deploy.yml` runs `npm ci` on every
-   push there (`wasm/KERNEL.md`, "The pin" — the Lean 4.35 pin
-   `lean-v4.35.0-b081e7c` was staged, not published, when this branch was
-   built).
+   push there (`wasm/KERNEL.md`, "The pin"). The Lean 4.36 pin
+   `lean-v4.36.0-e4ef493` was published on 2026-11-22, and QED64's live
+   editor serves it from the shared prefix; step 1 still checks R2's
+   `release.json` byte for byte.
 1. `scripts/upload-artifacts.sh` — **before the push**. Preflights
    `client/public` (`scripts/preflight-artifacts.mjs`: every chunk, profile
    part and snapshot present and paired to the manifest's build id), checks

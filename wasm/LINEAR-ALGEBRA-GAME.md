@@ -180,7 +180,10 @@ The pack is produced by the peer's pipeline, not ours: qed64 `docs/REBUILD.md` Â
 --out <dir> [--lean-version 4.33.0-pre] [--revision <hash>] --roots Mod1,Mod2`). The module set is the
 import closure of the **3 root modules** recorded in the manifest `content.roots`:
 `Mathlib.Analysis.SpecialFunctions.Complex.Circle`, `Mathlib.Geometry.Manifold.Instances.Sphere`,
-`Mathlib.Geometry.Manifold.IsManifold.Basic`. Growing the pack for LAG means adding
+`Mathlib.Geometry.Manifold.IsManifold.Basic`. (History: at the Lean 4.36 toolchain release,
+2026-11-23, `mathlib-essential` has 8 Mathlib roots (`lists/essential-selection.json`), and
+`mathlib-game-extra`'s roots are this repo's `wasm/mathlib-roots.txt`, which the kernel copies at
+each Lean import; `wasm/KERNEL.md`, "What the games need from the packs".) Growing the pack for LAG means adding
 `Mathlib.Analysis.Complex.AbsMax` (+ the `Data.*` leaves) as roots, a native Mathlib build
 (several hours, ~40 GB per REBUILD.md), a new pack digest/manifest (`public/profiles/*.manifest.json`
 is the trust anchor), an R2 upload of the new parts (+60â€“200 MB gz), then on our side a full

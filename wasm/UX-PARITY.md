@@ -970,6 +970,19 @@ headless Chromium, through the browser lock):
 | (e) reload storm (`lv-ff-reload-storm.mjs`, port of qed64 `reload-storm.mjs`): 5 fresh-browser runs, NNG4 Addition/2 ready → relay restart (raw exit) → 5 reloads 3 s apart while live → ready → relay restart → ready | **0/5 renderer crashes**, every run ready after the storm (5.7–5.9 s) and after the second restart (5.5–5.9 s); peak live workers 26–31; 0 page errors |
 | (f) network cuts still a network hold | `lv-ff-n1-cut.mjs` (20 s cut 6.3 s into the paced `.snapz`): "download was interrupted" card, goal 65.8 s after the link returned, 0 page errors, 0 unhandled rejections, no "Crashed!"; `lv-ff-D1-nosw.mjs` (no service worker, bare deaths): halted → "checking the connection" → interrupted card, automatic re-arm, goal 65.7 s after the link returned, 0 page errors |
 
+*2026-11-23 (QED64 `472ceeb`, runtime `wasm64-24f92aa50d027c97`, Emscripten
+7.0.0; the kernel's consumer note CN-lean4game (a)):* the first row describes
+the worker as it was. Since QED64's review R7a the worker leaves `checkMailbox`
+as the glue built it and counts neither proxied calls nor rescues
+(`status().liveness.rescues` stays 0; drill (a)'s rescue count can no longer be
+read), and the exit hook finds both entries by identity (7.0.0 sorts the table
+`[exitOnMainThread, _proc_exit, …]`). Its boot line on every 4.36 run:
+`[boot] runtime mailbox: message notifications (no Atomics.waitAsync);
+FileWorker exit hooked (_proc_exit at [1], exitOnMainThread at [0])`. The
+reload storm with two raw `exit` restarts per run (drill (e)'s recipe) gave 0/5
+crashes, each `exit` read as a death and ready again in 2.0–2.3 s ("Lean 4.36 on
+the toolchain release").
+
 0 uncaught page errors across all drills. The halted exit label claims only
 the last death ("… while replaying this level"): the breaker's 120 s window
 can mix kinds (the first liveness run showed "exited with code 0 each time"
@@ -2774,6 +2787,164 @@ clear the page. A visitor who did meet it would see a silent hang until a reload
 **Not yet checked:** the live checks of `wasm/DEPLOY.md`, which wait for the push; a tab
 across a deploy that changes the worker scripts' revision or drops lazy chunks.
 
+## Lean 4.36 on the toolchain release (2026-11-23)
+
+Branch `lean-v4.36`: the game pins `lean-v4.36.0-e4ef493` (Lean 4.36.0,
+Mathlib `v4.36.0`, runtime `wasm64-24f92aa50d027c97`, kernel patch 0048,
+Emscripten 7.0.0; published 2026-11-22) and QED64 `472ceeb` (`wasm/KERNEL.md`,
+"The Lean 4.36 port"). The live site (`wasm64-port` `3b86b4f`) stays on
+`lean-v4.35.0-b081e7c` until this branch merges. Measured on the bundle
+`index-DGxGJznE.js` (sw `f95659773a61`) served by `scripts/serve-dist.mjs` on
+:3010, headless Chromium 151 unless stated, one browser-lock hold per group;
+4.35 is the live site on the same day (one browser at a time) or, where not
+rerun, the "4.35 fixed" column above. Evidence: the main checkout's
+`work/v436/` (TEST-core.md, TEST-net.md, TEST-features.md, SWEEP.md; not in
+git). What a player meets:
+
+- **Every game re-downloads once** (new runtime, new digests), each 1.3–2.9 %
+  smaller in transfer than its 4.35 environment (144–357 MB); the runtime is
+  109,545,400 B in 8 chunks, and the copy now says "about 110 MB" (landing
+  page, boot card, translation; it said 106 MB). Measured on a cold visit
+  through a counting proxy: the checker 109.55 MB once, NNG4's environment
+  151.18 MB once, matching the tile ("≈151 MB") and the boot card ("about 151
+  MB to download, 558 MB once unpacked"). About 70 MB of site files (shell,
+  covers, fonts, the core-pack manifest) are not in the copy, as on 4.35
+  ("Open").
+- **As fast or faster.** Cold boots 2.2–4.2 s and warm 2.2 s, as on 4.35;
+  Knights SetTheory/6, Robo Babylon/6 and LAG InnerProductWorld/2 complete in
+  16.6, 13.6 and 21.3 s (4.35: 16.7, 13.8, 23.2 s); logic IffTactic/5's 92
+  steps get their verdicts in 86 s (4.35 stopped at step 80 after 343 s).
+- **Editor mode keeps the keyboard at a completed proof** (the Next-button
+  focus fix, `client/src/components/next-focus.ts`): when a proof completes in
+  editor mode with the keyboard in the editor, the focus stays there, so what
+  the player types next lands in the proof and Enter adds a line. Upstream
+  moves the focus to Next, so the next keys went nowhere and Enter opened the
+  next level, with the editor's text out of view. Unchanged: the typewriter
+  still focuses Next and Enter opens the next level, and a reload of a
+  completed level focuses Next in both modes.
+- **Signature help in editor mode** (the user, 2026-11-23: "keep the
+  signature help in editor mode"): QED64 `472ceeb` advertises it and Monaco
+  shows the parameter popup (`∀ (a d : ℕ), a + succ d = succ (a + d)` while
+  typing `add_succ`). The typewriter sends none: its model (`inmemory://`) is
+  outside lean4monaco's `file:///levels` selector.
+- **The stack-limit note** (the user: "keep the default stack-limit note for
+  players"): every stack-guard error (kernel 0044's LSP code
+  `wasm.stackExhausted`) gets QED64's `STACK_LIMIT_NOTE` after Lean's words
+  ("QED64: this was not checked. Lean ran out of the browser's stack here.
+  …"), added once in the translation layer
+  (`client/src/wasm/game-translation.ts` `withStackLimitNotes`, QED64's
+  `annotateStackLimit`). It never changes a verdict: such a level is still
+  not completed.
+- **Logic IffTactic/5 completes** with the author's own 92-line proof, step by
+  step and when reopened in a new browser: `Runner`'s grouping is live with
+  this bake ("Logic IffTactic/5's stack limit" in "Open").
+- **Deep recursion needs about 18 KiB (2–3 %) more stack** (the release
+  notes), so the levels near the browser's stack limit stop on as many or
+  more lines, and **Robo Babylon/7, which completed on 4.35, now stops at a
+  stack error in most runs** (the table below; a decision for the user).
+- **Typing fast in editor mode above IffTactic/5's completed proof runs the
+  checker's heap to the cap** (4 of 4 runs): one restart, and the level stays
+  completed ("Open").
+
+**Regression results** (`4.35` = "4.35 fixed" in the section above unless
+"live" is said):
+
+| Check | 4.36 | 4.35 |
+|---|---|---|
+| Ten-game smoke, cold + warm | 10/10 + 10/10, "Level completed! 🎉" + Next; cold boot 2.2–4.2 s, warm 2.2–2.3 s / 0 MB; 7–13 MB less per game | 10/10, 2.2–4.2 s |
+| Landing fresh / reload / offline / cached | 0.4 / 0.3 / 0.4 / 0.4 s, fill 3.5 s, 9/9 | the same |
+| Deep play (14 rows: probe2 per game, Knights SetTheory/6, Robo Babylon/6, LAG InnerProductWorld/2, RAG Lecture10/1 step by step, Lecture10/2) | 14/14 completed, Next 1.1–1.3 s, Previous 1.7–2.0 s; 16.6 / 13.6 / 21.3 s; Lecture10/1 25/25, 0 stack errors | 12/12; 16.7 / 13.8 / 23.2 s |
+| `decide` line (Fin 40), editor mode, NNG4 Multiplication/1 (the kernel's D3b check) | one stack error on its line 0.09 s after the insert, code `wasm.stackExhausted`, note present; 0 deaths, one session; the next proof completes | live: the same, no code, no note |
+| Panic: `run_tac … a[5]!` / `native_decide` (difficulty 1) | information "Error: index out of bounds", 0 deaths; the verdict is the level's unlock rules' (`have`/`native_decide` warnings: "completed with warnings") | live: identical (the 4.35 table's "the `native_decide` row completes" does not hold for this row at difficulty 1 on either build) |
+| Forced abort, pthread / main | death `RUNTIME_ABORTED`, #73 label "restarting the checker after a crash (Lean runtime aborted: no reason given; …)", serving again 2.15 s; three deaths halt, the next edit re-arms and completes | death 2.3 s, serving 5.7 / 5.8 s |
+| Editor bursts 10 ms/char ×4 / editor-mode proof / pace (sleep, `rw`, comment above the decide) | 0 crashes, pool 24, 27 Workers / error 4.2 s, completed 2.5 s / 4.04 s; 13, 13, 38 versions; pool 24; 0 reboots | 0 crashes / 4.3 s, 3.5 s / 4.05 s; 13, 13, 38 |
+| Reload storm, 5 runs (each with two raw `exit` restarts) | 0/5 crashed, first ready 1.3–2.3 s; each `exit` read as a death and ready again in 2.0–2.3 s (no 30 s wedge on the 7.0.0 glue) | 0/5 |
+| D6 offline: NNG4 Prepare only / RAG + images | 7/7, Prepare 0.9 s / 262.9 MB; 3/3, Prepare 1.8 s / 394.6 MB | 7/7, 1.3 s / 263.6 MB; 3/3 |
+| Thread growth (10 levels ×2, reruns) | pool (running + unused) 24 in every run, 0 page crashes, 0 halts; IffTactic/5 OOM in the burst 4/4 and Babylon/7 not completed 4/5 (below) | 24 (once 25) |
+| Cypress plain / CSP enforced | 24/24 / 24/24, 0 CSP lines | 24/24 / 24/24 |
+| D4 first visit: ready after link-back / PRESW ready from load | 56.9 s / 79 s, proof completes; injected crash labelled, serving 3.1 s | 57.9 s / 80.2 s; 3.1 s |
+| NEW-3 (through the proxy) | 0 flashes; 40.9 s after link-back, boot 86.6 s | 41.9 s, 86.9 s |
+| D7 RAG online / proxy refusing / offline | 3.3 / 1.9 / 1.8 s, proofs 2.5 / 2.5 s; 12 failing SW GETs (6 distinct); 0 of 143 | 3.9 / 1.9 / 1.8 s; 12 (6); 0 of 143 |
+| SEC1 | 68/69 (only the known P2); 0 attacker requests from the app | 68/69 |
+| QD-API-2 reboot / first worker | mismatch label 1.8 s, serving 4.2 s / card 0.4 s, Reload works | 2.5 / 4.9 s; 0.3 s |
+| QB-2 (404 on `lsp-front-door.js`) | goal 4.5 s, the same 2 page errors | 4.5 s, 2 |
+| NEW-2 | remote line 0.00 s after the tiles | 0.01 s |
+| Pair GG / PP | tab1 never waits, both proofs complete, **one** region request / one request, busy tab Ready 0.04 s after | region fetched twice / 0.06 s |
+| Tabs A / B / D / R / G | drop 0.09–0.48 s; a stall fails 179.7 s after it; Retry 30.3 s; 0 ghosts | 0.10–0.36 s; 179.7 s; 31.1 s |
+| S1 at 150 kB/s | 187/187, Ready 1872.4 s after the click, 297.5 MB | 1876.6 s, 298.1 MB |
+| D5 at 300 kB/s | longest still label 7.0 s (7.26 watched), no backwards step, 746 labels; ready 925.3 s, 277.6 MB | 7.0 s; 928.4 s, 278.6 MB |
+
+**The client changes in the browser** (Chromium 151 headless, Playwright
+Firefox 153 headed and release Firefox 158 headed for the focus rows; NNG4,
+fresh profiles):
+
+| Check | 4.36 | live 4.35 |
+|---|---|---|
+| Editor mode, first completion of Tutorial/3 with the keyboard in the editor: focus / a key typed next | stays in the editor / lands in the editor (all 3 browsers) | moves to Next / lands nowhere |
+| Break the proof and restore it in the editor; then Enter | focus stays; Enter adds a newline, no navigation | focus to Next; Enter opens Tutorial/4 |
+| Typewriter completion of Tutorial/2; Enter | Next focused; opens Tutorial/3 | the same |
+| Reload of the completed level, editor / typewriter mode | Next focused / Next focused | the same |
+| Signature help, editor mode (23 keys at 120 ms) | 20 requests (0.87 per key; 0.48 typed above existing text); popup on 4 keys and after a pause; console.error 0.65 per key, all cancel lines (-32800: "QED64: the client cancelled this request…", "…the document changed…", Lean's empty one) | 0 requests; console.error 0.17 per key |
+| Signature help, typewriter | 0 requests, no popup | 0 |
+| Stack-limit note: Monaco hover on a stack-error squiggle | 64 of 64 hovers: Lean's words, then the note and `(wasm.stackExhausted)` | 0 of 76 (Lean's words only) |
+| Note in the typewriter (a step's error; the proof pane = `Game.getProofState`) | on every stack message (decide 1/1, Euklid 3/3, RAG15 14/14 and 9/9, RAG24 4/4) | none |
+| Note on any other diagnostic | never (the 8 RAG24 `linarith`/`ring_nf` errors, an `assumption` error, infos) | — |
+| Note in editor mode's InfoView | not shown: the InfoView lists no Lean message of the cursor's line at all, on both builds ("Open"); editor-mode players see it in the hover (and F8) | — |
+
+**Levels near the browser's stack limit** (proof lines with a stack error,
+first check / re-check; editor mode, whole proof at once; "lane" = the
+thread-growth lane's play):
+
+| Level (proof) | 4.36 | 4.35 |
+|---|---|---|
+| NNG4 Multiplication/1 + the deep `decide` | [1] / [1] | [1] / [1] |
+| Robo Euklid/4 | [8, 24, 26] / [8, 24, 26] | [8, 24, 26] / [10, 24, 26] |
+| RAG Lecture15/1, the 4.36 model proof (`linarith`) | 9 lines [16, 24, 25, 27–31, 46] / the same | — |
+| RAG Lecture15/1, the 4.35 proof (`bound`) | 19 lines / 14 | 8 lines [24–30, 52] / 7 |
+| RAG Lecture24/3 | [9, 20, 32, 64, 71, 76] / [9, 20, 32, 64], plus 8 `linarith`/`ring_nf` errors after the stack-errored block that native Lean and the sweep do not show (only its `sorry`) | [9, 20, 32, 64] / [9, 20] |
+| Robo Babylon/7 | **stops at `· rw [hd]` (proof line 12)**: 3 of 3 targeted runs, not completed in 4 of 5 lane runs | completed 2 of 2 (lane, live) |
+| Logic IffTactic/5, the author's 92 lines, step by step | completes, 0 stack errors; on reopen in a new browser completed in 3.4 s | stopped at step 80 |
+
+No check here had a checker death, and none of these levels counts as
+completed while a stack error stands. RAG Lecture15/1, Lecture24/3 and Robo
+Euklid/4 stay known limits (the user, 2026-11-03). Babylon/7 is new; whether it
+joins them or gets a re-ported model proof is the user's call (a player's
+natural proof meets the same limit either way).
+
+**All-level sweep** (`scripts/sweep/`, `wasm/PORTING.md` §7: every level's
+reference proof as a `Runner` document in the browser's shape, one document per
+world at difficulty 0, natively with the release's native compiler and on the
+staged snapshots through `snapshot-probe --via-mem`; 826 levels, 124 worlds,
+248 document runs, every control failed, no solo rerun needed):
+
+| | pass | w | a: wasm-only failure | b: fails on both (error / `sorry` / no proof) | c: crash, abort, stack | d | x |
+|---|---|---|---|---|---|---|---|
+| 4.36 as the tool reports it | 811 | 2 | **0** | 13 (2 / 10 / 1) | **0** | 0 | 0 |
+| 4.36, RAG Lecture14/1 with its real proof | 812 | 2 | **0** | 12 (1 / 10 / 1) | **0** | 0 | 0 |
+| 4.35 (above, after the intro-merge decision) | 812 | 2 | 0 | 12 | 0 | – | – |
+
+- Native and wasm show the same messages (severity, line, column, text) on all
+  826 levels. The (a) and (c) lists are empty.
+- (b): the ten RAG levels with upstream `sorry` (L22Pset/2, L22Pset/3,
+  Lecture19/4, Lecture23/1–3, Lecture24/3, Lecture24/4, Lecture25/1, 25/2), RAG
+  Lecture22/3 (Finset's scoped `#`) and L24Pset/2 (no `Statement`) as on 4.35,
+  and RAG Lecture14/1: the extraction takes the first of the level's two
+  `Statement`s (a helper's proof against BolzanoWeierstrass's goal); with the
+  last one it passes on both sides (to fix at the next import, PORTING §7).
+- w: Knights KnightsAndKnaves2/8 and RAG L8Pset/3, as on 4.35.
+- Every level this import re-ported passes on both sides (NNG4 Algorithm/7, RAG
+  L10Pset/4, Lecture15/1, Lecture17/4, Robo Quantus/9 and Cantor/10), and logic
+  IffTactic/5 with its 92-line proof in `Runner`'s blocks.
+- A pass is not a browser verdict near the stack limit (Node gives the engine
+  more stack): Lecture15/1 and Euklid/4 pass here and stop in the browser.
+
+Also measured: Robo Quantus/9 and Cantor/10 complete with their re-ported model
+proofs, but their hints still name `not_odd_iff_even` and `apply cantor_diagonal
+at {hf}`, which fail for a player on Mathlib v4.36 (`wasm/PORTING.md` §8 Robo; a
+decision for the user). The :3010 server stopped once at about 16:33Z with no
+error in its log (a tab with a 3 GiB heap was running) and was restarted; the
+runs it voided were rerun.
+
 ## Open
 
 - **Edge latency on the R2-backed `must-revalidate` files (live 4.35,
@@ -2857,7 +3028,9 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
   this.stop()` on a client still "starting", then a rethrow) after N1
   answers the orphaned `initialize`; recovery is unaffected (goal at
   4.5 s). Same upstream candidate as the item above.
-- **Probe updates for QED64's `work/` copies:** `qv-core-offline.mjs` and
+- **Probe updates for QED64's `work/` copies** (still open on 2026-11-23: the
+  Lean 4.36 run patched `qv-tabs.mjs` in its own copy again):
+  `qv-core-offline.mjs` and
   `qv-core-rag.mjs` expect 10 runtime chunks (read the count from the
   served manifest: the 4.35 runtime has 8); `qv-tabs.mjs` waits for
   `prepare nng4: region (error|failed)` (add `silent`). The Lean 4.35 runs
@@ -2967,10 +3140,12 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
   stack limit, completed in one sitting 3 of 3 (and a fourth run). It does nothing
   for the stack: proofs that reach the stack limit, the author's exact 92 lines
   and the 97-line one among them, still stop there (next entry).
-- **Logic IffTactic/5's stack limit: changed in the source, not yet run in a
-  browser; live for logic from logic's next bake** (grouping decided 2026-11-06 by
-  the user, as Lean's paren tactic; the blocks are bare tactic sequences instead,
-  see "Known differences" below). A long flat tactic list overflows the browser's
+- **Logic IffTactic/5's stack limit: fixed by `Runner`'s grouping, passed in the
+  browser on 2026-11-23** (grouping decided 2026-11-06 by the user, as Lean's
+  paren tactic; the blocks are bare tactic sequences instead, see "Known
+  differences" below). Live with the Lean 4.36 bakes (runtime
+  `wasm64-24f92aa50d027c97`, `logic.93d4b966273a200d`; the result is under "Still
+  to measure, in the browser" below). A long flat tactic list overflows the browser's
   stack, because Lean's tactic-sequence recursion (`evalSepTactics`) goes one level
   deeper per tactic. GameServer's `Runner` now elaborates a proof with more than 40
   top-level tactics in blocks of 20 (each block a tactic sequence of Lean's own, top
@@ -3056,10 +3231,35 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
       so does a 12-deep one under `set_option maxRecDepth 39 in`. Any block shape
       has this cost (the paren tactic would add 2 levels). No catalog game sets
       `maxRecDepth`.
-  - **Still to measure, in the browser.** At the first bake that includes the
-    change (any bake, even of one game; logic's bake if that one leaves logic out),
-    the author's exact 92 lines must complete step by step and on a reopen
-    (`wasm/PORTING.md` §7).
+  - **Measured in the browser, 2026-11-23 (the first bake with the change, Lean
+    4.36; `wasm/PORTING.md` §7 step 4).** Chromium 151 headless, a fresh profile,
+    difficulty 0, the 2026-11-03/05 person-style harness: the author's exact 92
+    lines, each step typed and submitted in the typewriter, gave 92 of 92
+    verdicts in 86.2 s (163 ms at step 0, 1.4–1.6 s at steps 79–91; step 80,
+    `intro ⟨p, q, nr⟩`, where 4.35 always stopped, 1449 ms), "Level completed!
+    🎉", the saved text the 92 lines, 0 failed steps, 0 deaths, wasm heap 1880
+    MiB at the start and 2008 MiB at the end (cap 3072). Then the browser was
+    closed and a new browser process opened the level on the same profile: boot
+    2.2 s, "Level completed! 🎉" 3.4 s after launch, 93 proof steps shown, 0
+    stack errors, Next enabled. One run each. The thread-growth lane's two plays
+    completed too (96.6 and 97.3 s). What still fails is memory, not the stack:
+    typing fast in editor mode above the completed proof (next entry).
+- **Editor mode above IffTactic/5's completed proof runs the heap out (Lean 4.36,
+  2026-11-23; open, a proposal to QED64).** The thread-growth lane's burst (133
+  characters at 150 ms per key, typed above the completed proof, so every
+  version re-elaborates the whole proof) took the wasm heap 2136 → 2713 → 3065
+  MiB and the checker died once in each of 4 runs (92- and 94-line proofs:
+  "[mem] abort: 3065 MiB" or "INTERNAL PANIC: out of memory"); the page
+  restarted it, the restore re-checked the proof and the level stayed completed.
+  The same lane and 94-line proof on live 4.35: 0 deaths, at most 1729 MiB, but
+  4.35 checked 7 of the 133 versions against 34–51 on 4.36 (4.36 checks this
+  proof about 2.5× faster), and 4.36's heap during the play sits 300–400 MiB
+  higher (1880 MiB at the start against about 1635 MiB on 4.35; 4.36 is the
+  first runtime this game serves with kernel 0043's mimalloc allocator, a
+  possible cause, not established). The pool stays at 24: memory, not threads.
+  No cap raise and no runtime tuning (the user's rules). Proposed to QED64: hold
+  or merge superseded edits while the heap is near the cap, or bound the checks
+  of superseded versions in flight (#59's hold bounds Workers, not memory).
 - **Editor-mode growth on long proofs: open, not covered by the change above.**
   RAG Lecture24/5 in editor mode, one character of a comment above the proof
   changed per version, 12 versions, each checked with its proof state back: the
@@ -3075,7 +3275,49 @@ across a deploy that changes the worker scripts' revision or drops lazy chunks.
   reports 0 errors on all three, so a sweep pass is not a browser verdict on these
   levels. The user decided on 2026-11-03 that they stay a known limit under the
   stack-backstop decision (2026-10-12: no Lean runtime or stack tuning, and QED64's
-  page backstop handles an overflow).
+  page backstop handles an overflow). **Lean 4.36 (2026-11-23):** deep recursion
+  needs about 18 KiB more stack, and the three stop on as many or more lines
+  (Euklid/4 the same, Lecture24/3 4–6 lines against 2–4, Lecture15/1 9 lines
+  with its re-ported model proof; table in "Lean 4.36 on the toolchain
+  release"). **Robo Babylon/7 now stops too** (at `· rw [hd]`, in 4 of 5 lane
+  runs and 3 of 3 targeted runs; it completed on 4.35): open, the user's
+  decision whether it joins this list or gets a re-ported model proof.
+- **RAG: a player's own `bound` can time out on Lean 4.36** (2026-11-23). Mathlib
+  v4.36's real arithmetic is no longer irreducible, and three model proofs'
+  `bound` steps timed out at `isDefEq` natively (re-ported, `wasm/PORTING.md` §8
+  RAG). Lecture10/2's two `bound` steps complete in the browser; other players'
+  routes were not swept. A timeout shows as Lean's "(deterministic) timeout" on
+  the line (heartbeats count the same in the browser; reasoned, not measured).
+- **The sweep's extraction takes the first `Statement`** (RAG Lecture14/1 only;
+  `wasm/PORTING.md` §7): to fix at the next Lean import, with a GameServer
+  rebuild.
+- **Editor mode's InfoView lists no Lean message of the cursor's line**
+  (pre-existing: the same on live 4.35, 2026-11-23). With the cursor on a line
+  whose `getInteractiveDiagnostics` reply holds an error (the stack error
+  included), the InfoView showed only the synthetic "unsolved goals" box, so
+  editor-mode players read messages, and the stack-limit note, in the editor's
+  hover or F8 peek. Not investigated: `AllMessagesBody`
+  (`client/src/components/infoview/messages.tsx`, its cursor/range filter)
+  against upstream's behaviour.
+- **"Level completed with warnings" with the goal still open** (seen once,
+  pre-existing, the same on live 4.35): NNG4 Multiplication/1 at a seeded
+  difficulty 0, a whole-text edit starting with `rw [no_such_lemma]` showed it
+  with 8 warnings while `m * 1 = m` stood open. Possibly the harness's seed plus
+  the whole-model edit; not reproduced by hand.
+- **First visit: site files outside the copy, some fetched twice**
+  (pre-existing). A cold visit on the local server moved 330.7 MB: the checker
+  (109.55 MB) and the game (151.18 MB) as the copy says, plus about 70 MB of
+  shell, covers of all ten games, fonts and the core-pack manifest, about 28 MB
+  of it fetched twice (the page's fetch, then the service worker's precache:
+  the 10 MB main bundle, the 5.5 MB RAG cover). The live edge compresses text
+  assets, so less there. Possible later: let the precache reuse the page's
+  responses, smaller covers.
+- **Two-tab Prepare: a ~20–50 ms "Prepare offline" frame before "Ready"**
+  (pre-existing since 4.34). On the busy tab between "caching the checker
+  there…" and "Ready", and (seen on 2026-11-23) on the downloading tab between
+  "Preparing… 150 / 151 MB" and "Ready": `client/src/wasm/game-cache.ts` drops
+  the state on `prepare-ended` before the re-probe lands. Optional fix: keep the
+  state until the re-probe answers.
 - **NEW-2: closed**, **NEW-3: closed** ("QED64 as a dependency" above).
 - **The 30 ms "waiting for another tab to finish preparing the game
   environment" on every region download: closed upstream** in `84d594e`

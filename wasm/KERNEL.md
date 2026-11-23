@@ -33,56 +33,64 @@ mixed with another.
 | the release's tools (npm package `lean4-wasm64`: fetch, verify, unpack, id, the identity rules) | root `package.json` devDependency — the release's own tgz URL; `package-lock.json` holds its sha512 integrity |
 | the release record (id, self-digest, runtime build id, kernel commit and patch id, packs, native compiler, module lists) | `wasm/lean4-wasm64-release.json`: a byte copy of the release's `release.json`; its id and `digest` are what every fetch is pinned to |
 
-Current pin: release **`lean-v4.35.0-b081e7c`** (digest
-`sha256:5450ccc080ec02cb659a11ef750d4771c155c4d21b62b831df766c1a953c69c7`):
-Lean 4.35.0 (upstream `v4.35.0`), kernel `b081e7c041`, patch `0042`,
-runtime **`wasm64-36d7f415704473d9`** — Mathlib `v4.35.0` (`56a005855e`),
-native compiler `b081e7c041`, tools `lean4-wasm64@4.35.0-b081e7c`
-(integrity
-`sha512-n7rktWWTHt7LFZg8ERq2ok1w3hKBn5gmNgfG/WqY7gTXjR0KYBX+FSVjmCr+Y6M68hZ1zDxcUSxJXSQi4ch6fw==`).
-A full release, by value (its own runtime, packs, native compiler and
-module lists; no `base`): every olean tree was rebuilt and every game
-rebaked ("The Lean 4.35 port" below). Over the previous pin's patch 0036
-it carries patches 0037–0042, among them 0037 (the one-shot compile keeps a
-declaration's messages under `Elab.async`, QED64 HARDENING #61 — the bake's
-wasm probe now sees the errors of a `Runner` proof), native Wasm exception
-handling with 0041's stack fix, and 0042 (imports load at `.server`:
-docstrings and declaration ranges from `.olean.server`; `module` files on a
-shared environment). Its `mathlib-game-extra` pack has 721 modules (737 at
-4.34); `Batteries.Tactic.OpenPrivate` left Mathlib's closure and the packs,
-so the trees lane compiles a vendored copy (`vendor/batteries/README.md`).
+Current pin: release **`lean-v4.36.0-e4ef493`** (digest
+`sha256:27dea82eb6d233baf5c762e9e5dfe7c2094f8eda583f7b709b44956a17e17155`,
+published 2026-11-22): Lean 4.36.0 (upstream `v4.36.0`), kernel
+`e4ef4939d6`, patch `0048`, runtime **`wasm64-24f92aa50d027c97`**, built
+with Emscripten 7.0.0 — Mathlib `v4.36.0` (`fc4f59e577`), Batteries
+`b4b25a3886`, native compiler `e4ef4939d6`, tools
+`lean4-wasm64@4.36.0-e4ef493` (integrity
+`sha512-9cyvVTxikty4X9tCBNUSWJIo9Wx/ZIPv4lRSvxizUIU4dG/LbkQWFYdsstFsWaNx+siIxI5NkWTMOnHtTDX/rg==`).
+A full release by value: every olean tree was rebuilt and every game
+rebaked ("The Lean 4.36 port" below). Over the previous pin's patch 0042 it
+carries 0043 (the runtime allocates with mimalloc), 0044 (both stack-guard
+errors carry the LSP code `wasm.stackExhausted`; 0043 and 0044 first shipped
+in the runtime-only `lean-v4.35.0-0bf1fb2`, which lean4game skipped), 0045
+(dead runtime code removed: `QED64_ALLOW_LEGACY_IMPORTS` has no reader), 0046
+(a refused header's error reads "modules #[…] are not loaded in this
+session", without the old ending ` — use "Load exact imports"`), 0047 (0038's
+unused knobs gone; the pthread pool is 24 Workers again) and 0048 (Emscripten
+7.0.0: the glue's `proxiedFunctionTable` is sorted, `[exitOnMainThread,
+_proc_exit, …]`, so a worker must find the exit entries by identity — QED64
+`472ceeb`'s does, "The qed64 dependency"). Deep recursion needs about 18 KiB
+(2-3 %) more stack than on 4.35 (the release notes). Packs:
+`mathlib-essential` 4,526 modules (its roots gained `Mathlib.Tactic.Cases`,
+`Have`, `NormNum.Prime`, `Combinatorics.Pigeonhole` and
+`Topology.Instances.Real.Lemmas`; no `MeasureTheory` module any more) and
+`mathlib-game-extra` 746, whose roots are this repo's
+`wasm/mathlib-roots.txt` (`7761013`), copied byte for byte by the kernel: so
+`Batteries.Tactic.OpenPrivate` is in the packs again and `vendor/batteries`
+is deleted.
 
-Previous pin: `lean-v4.34.0-41ec565` (digest `sha256:f958ba75…888ee`, Lean
-4.34.0, kernel `41ec56530d`, patch `0036`, runtime
-`wasm64-57ae00dc5f6ce958`, Mathlib `v4.34.0` `5ed2965256`, native compiler
-`857544b439`) — the live site's until this branch merges; lean4game skipped
-the runtime-only `lean-v4.34.0-53cb11e` (patch 0041) by decision of
-2026-10-22. Patch 0036 turns deep recursion into Lean's own error
-("maximum recursion depth has been reached: the WebAssembly runtime's stack
-is exhausted", or "(kernel) the WebAssembly engine's stack is exhausted")
-where 0035b killed the thread, and with it the checker (`by decide` over
-`Fin 40 × Fin 40` in NNG4's editor mode). Dedicated-thread parking is off
-by default in these runtimes; the game never sets
-`LEAN_WASM_PARKED_DEDICATED` (the rule at the end of "The qed64
-dependency").
+Previous pin: `lean-v4.35.0-b081e7c` (digest `sha256:5450ccc0…3c69c7`, Lean
+4.35.0, kernel `b081e7c041`, patch `0042`, runtime
+`wasm64-36d7f415704473d9`, Mathlib `v4.35.0` `56a005855e`, native compiler
+`b081e7c041`, tools `lean4-wasm64@4.35.0-b081e7c`) — the live site's
+(`wasm64-port` `3b86b4f`) until this branch merges. It carried 0037 (the
+one-shot compile keeps a declaration's messages under `Elab.async`, QED64
+HARDENING #61 — the bake's wasm probe sees the errors of a `Runner` proof),
+native Wasm exception handling with 0041's stack fix, and 0042 (imports
+load at `.server`); its `mathlib-game-extra` pack (721 modules) lacked
+`Batteries.Tactic.OpenPrivate`, so the trees lane compiled a vendored copy
+until this pin. Before it: `lean-v4.34.0-41ec565` (patch 0036, runtime
+`wasm64-57ae00dc5f6ce958`); lean4game skipped the runtime-only
+`lean-v4.34.0-53cb11e` (patch 0041) by decision of 2026-10-22. Patch 0036
+turns deep recursion into Lean's own error ("maximum recursion depth has
+been reached: the WebAssembly runtime's stack is exhausted", or "(kernel)
+the WebAssembly engine's stack is exhausted") where 0035b killed the thread,
+and with it the checker (`by decide` over `Fin 40 × Fin 40` in NNG4's
+editor mode). Dedicated-thread parking is off by default in these runtimes;
+the game never sets `LEAN_WASM_PARKED_DEDICATED` (the rule at the end of
+"The qed64 dependency").
 
-**Not yet published.** The kernel staged and verified the release
-(`wasm64-lean-kernel-release/lean-v4.35.0-b081e7c` on the build host) and
-publishes it after its consumers are green. The devDependency already
-names its GitHub tgz,
-`https://github.com/FawadHa1der/lean4/releases/download/lean-v4.35.0-b081e7c/lean4-wasm64-4.35.0-b081e7c.tgz`,
-with the staged tgz's sha512 (the same bytes; QED64 pinned it the same way
-in `add01f8`). Until the release is published: `npm ci` works only where
-npm's cache already holds that tarball (npm takes a locked tarball from its
-cache by integrity, offline — checked with npm's own pacote on the build
-host, where an install of the staged tgz put it there), so CI's `npm ci`
-(`.github/workflows/deploy.yml`, on every push to `wasm64-port`) fails —
-**publish the release before this branch reaches `wasm64-port`**; and the
+The release is published, so the devDependency's GitHub tgz and the
 release lane's default `RELEASE_FROM` (the tgz's release directory on
-GitHub) answers 404, so run the lanes with
-`RELEASE_FROM=<staged release dir>/` (the id and digest checks are the same
-for any source). After the publish nothing changes here: same URL, same
-integrity, and the default `RELEASE_FROM` applies.
+GitHub) both answer; `RELEASE_FROM=<local release dir>/` gives the same id
+and digest checks offline (the 4.36 lanes ran that way). A pin to a release
+that is staged but not yet published (as `lean-v4.35.0-b081e7c` was while
+its branch was built) breaks CI's `npm ci` (`.github/workflows/deploy.yml`,
+on every push to `wasm64-port`) unless npm's cache already holds the tgz:
+publish the release before such a branch reaches `wasm64-port`.
 
 What the pin is checked against, and where:
 
@@ -111,8 +119,8 @@ What the pin is checked against, and where:
 - the olean trees' provenance stamps (`wasm/scripts/tree-stamp.py`): the
   trees lane stamps the base trees with the packs' `rawSha256`, the
   native64 tarball's sha256 and (since the Lean 4.35 port) the sha256 of
-  the sources it compiles into them (GameServer, lean-i18n, the vendored
-  Batteries leaf), the games lane stamps each per-game tree with
+  the sources it compiles into them (GameServer, lean-i18n; at 4.35 also
+  the vendored Batteries leaf), the games lane stamps each per-game tree with
   those plus the game's source pin (catalog `rev` + the patch's sha256,
   after checking an existing `games-src` checkout IS `rev` + patch); the
   games lane refuses stale base trees and the bake lane stale per-game
@@ -153,15 +161,20 @@ Docker-memory preflights. The lane no longer copies QED64's pipeline into
 
 ### What the games need from the packs (`wasm/mathlib-roots.txt`)
 
-`mathlib-game-extra` is the import closure of the kernel's extra roots, minus
-essential, minus `Init`, and the kernel keeps that list of roots by hand
-(`wasm64-build/mathlib-extra-roots.txt`). The user chose generated roots on
-2026-11-03 ("take the generated roots"), not whole Mathlib as build input.
-`scripts/game-roots.mjs` writes `wasm/mathlib-roots.txt` from the import headers of
-what the lanes compile, in the kernel file's format. That file is what lean4game
-hands the kernel; the kernel's list still decides what the pack holds, until the
-kernel adopts it. `wasm/PORTING.md` §4 says what the file holds and what a new
-game import costs.
+`mathlib-game-extra` is the import closure of the kernel's extra roots
+(`wasm64-build/mathlib-extra-roots.txt`), minus essential, minus `Init`. The
+user chose generated roots on 2026-11-03 ("take the generated roots"), not
+whole Mathlib as build input. `scripts/game-roots.mjs` writes
+`wasm/mathlib-roots.txt` from the import headers of what the lanes compile, in
+the kernel file's format. Since the v4.36 import the kernel copies the pushed
+file byte for byte over its list at each Lean import (v4.36: the file of
+`7761013`; the kernel's `RELEASE-PIPELINE.md` has the procedure), so this file
+decides what `mathlib-game-extra` holds. `wasm/PORTING.md` §4 says what the
+file holds and what a new game import costs. At 4.36 the games lane's check
+reads: "wasm/mathlib-roots.txt agrees with 10 games, GameServer, lean-i18n (91
+modules); every one resolves in the pinned release" (85 of them in
+`mathlib-essential`, 6 in `mathlib-game-extra`, `Batteries.Tactic.OpenPrivate`
+among those).
 
 Measured on 2026-11-03 with the kernel's own `mathlib-select.py`, read only,
 over the v4.35 build. On the release's 9 roots it reproduces the published lists
@@ -172,9 +185,9 @@ No game reaches those two, on Lean's own header parse of every file; RealAnalysi
 patch dropped the import. All 91 names exist at Mathlib `v4.36.0-rc2` and none is
 a `deprecated_module` shim there.
 
-This is lean4game's half. How the kernel consumes the file is the kernel's
-decision. A new import still needs its module in a kernel pack, and a module in
-no pack needs someone to get it into the kernel's list before a pack build carries it.
+This is lean4game's half. A new import still needs its module in a kernel
+pack: regenerate the file and push it, and the kernel's next Lean import copies
+it and builds the packs with the module (`wasm/PORTING.md` §4).
 
 ### Trying a candidate runtime (`?runtime=X`)
 
@@ -218,9 +231,12 @@ Both index entries carried `runtime: wasm64-3ab1c6a9da03bc29`, `imports` and
 `roots` = `[Game, GameServer.Runner]`. The bakes ran without
 `QED64_ALLOW_LEGACY_IMPORTS`: the 4.34 runtime admits legacy (non-`module`)
 oleans under the wasm target unconditionally (patch 0030 in
-`Lean/Environment.lean` `importModulesCore`).
+`Lean/Environment.lean` `importModulesCore`). (Since kernel patch 0045,
+runtime `lean-v4.36.0-e4ef493` here, nothing reads that variable at all, and
+QED64's `bake-snapshot --allow-legacy-imports` does nothing; the wasm target
+still admits legacy imports. The lane never passes either.)
 
-The ten bakes on the current pin (`lean-v4.34.0-41ec565`, runtime
+The ten bakes on the 4.34 pin (`lean-v4.34.0-41ec565`, runtime
 `wasm64-57ae00dc5f6ce958`; 2026-10-06/07, the compiled trees reused, one
 browser-lock hold per game; "hold" is that hold: bake, the wasm probe and
 the native probe with its negative control). Every entry pairs to
@@ -286,7 +302,8 @@ browser-lock hold per bake); what changed in the sources:
   no v4.35 pack: `vendor/batteries/` holds a byte copy (Batteries
   `66e469188fe0`, Mathlib v4.35's pin, Apache-2.0), compiled into the base
   trees only while the packs lack it. GameServer and the three games need
-  no change for it.
+  no change for it. (Deleted at the Lean 4.36 port: the v4.36 packs ship
+  the module again.)
 - **`vendor/i18n`**: Lake's `PackageEntrySrc.path` gained a `copy` flag;
   the match is `.path dir _`.
 - **Games**: Robo's patch re-cut (three more `deprecated_module` imports);
@@ -350,6 +367,84 @@ check as a separate batch, the Knights rebake in the lane). The all-level
 sweep (`wasm/UX-PARITY.md`, "Lean 4.35 on the toolchain release") ran all
 826 reference solutions natively and on the snapshots: identical messages
 on both sides for every level.
+
+### The Lean 4.36 port (branch `lean-v4.36`, 2026-11-23)
+
+A full release bump: `lean-v4.35.0-b081e7c` → `lean-v4.36.0-e4ef493` in one
+ten-game rebake, with QED64 `472ceeb` (pinned in the same commit, as QED64's
+consumer note asked: `73d7f3b`'s worker hooks the exit entries by position,
+and on the 7.0.0 glue an exit then reads as a wedge after about 30 s).
+Evidence: the main checkout's `work/v436/` (not in git): LANE.md, SWEEP.md,
+TEST-*.md, FIX.md. What changed in the sources:
+
+- **Pins** (`ccf83d2`): the tools devDependency and lockfile (the release's
+  GitHub tgz; its sha512 equals the local release's tgz), the record (a byte
+  copy of the published `release.json`), `server/lean-toolchain` `v4.36.0`,
+  `client/package.json` qed64 `472ceeb`.
+- **GameServer**: Lean 4.36 splits a doc comment's body into a text atom and
+  a separate `-/` atom (`Lean.getDocStringText`,
+  `src/Lean/DocString/Extension.lean`). `parseDocComment!`
+  (`server/GameServer/Helpers.lean`) matched only the old single atom and
+  returned "" with no message: with no change every game's docs became Lean's
+  own docstrings and every level's statement text was empty, and the compile
+  passed. It now matches the new shape; `server/Test/DocComment.lean` (run by
+  the trees lane) fails on the old code. Every game's own docs and level
+  texts are then identical to the tracked 4.35 data; 20 tracked
+  `client/public/data` files changed, all Lean/Mathlib docstrings on the
+  fallback path (19 only a trailing newline, Knights' `grind` Lean's new text).
+- **`vendor/batteries` deleted** (the architecture review's L-K5): the
+  release's packs ship `Batteries.Tactic.OpenPrivate` again (the trees lane
+  says so), so it left `BASE_INPUTS`, the trees lane, the slim overlay, the
+  preflight's tracked list and the games lane's `--have`.
+- **D6** (QED64's consumer note; its `docs/CLI-CONTRACT.md` at `472ceeb`): a
+  Lean failure in a bake still exits 0 and indexes the entry, with the line
+  `bake-snapshot: verdict {…}` on stderr. The bake lane's new
+  `bake_verdict_check` reads this bake's part of `wasm/out/logs/bake.log`; on
+  a verdict line it drops the entry from the staging index and its per-build
+  copy, deletes the `.snapz` and stops the lane naming the verdict. Every bake
+  still runs with `--verify-snapshots`.
+- **Games** (`wasm/patches/README.md`, `wasm/PORTING.md` §8): nng4 (a
+  `contrapose!` rule: Mathlib v4.36 warns "`push Not` made no progress"),
+  knights (a stray `#check Finset.instUnion`, `Xor'` → `Xor`), rag (three
+  model proofs whose `bound` now times out at `isDefEq`: Mathlib v4.36's real
+  arithmetic is no longer irreducible) and robo (two model proofs: `push Not`
+  now rewrites `¬Odd` to `Even`; `Set` is a structure) re-cut; stg4, logic
+  and lag patches unchanged; reintro and ntg still need none. The roots file
+  is not stale (`7761013`, 91 modules).
+- **Client**: the Next-button focus fix, the stack-limit note on every stack
+  error (QED64's `annotateStackLimit`) and "about 110 MB" (`wasm/UX-PARITY.md`,
+  "Lean 4.36 on the toolchain release").
+
+All ten compile with no failure and no deprecation warning (warning counts as
+on 4.35 except robo, 33 against 31: `#min_imports` output at compile time).
+Runner grouping (blocks of 20 above 40 top-level tactics) is live with this
+bake: `server/Test/RunnerGrouping.lean` passes in the trees lane and every
+game's reference-proof check passes (3, 79, 51, 158, 59, 50, 138 + 1 skipped,
+156, 88 and 43 levels identical). Every snapshot pairs to
+`wasm64-24f92aa50d027c97` with `imports` = `roots` = `[Game,
+GameServer.Runner]`; `expectedRaw` is re-recorded under
+`wasm64-24f92aa50d027c97+slim`.
+
+| game | modules / compile | raw slim (vs 4.35) | transfer | digest |
+| --- | --- | --- | --- | --- |
+| testgame | 6 / 24 s | 530,782,381 B (−2.6 %) | 144,102,492 B | `a4bb47b383e31b6c` |
+| nng4 | 114 / 292 s | 558,002,069 B (−2.4 %) | 151,176,539 B | `1c7996f8c636036a` |
+| stg4 | 62 / 188 s | 649,630,893 B (−2.1 %) | 176,917,049 B | `e814a3c8562ce693` |
+| reintro | 185 / 443 s | 552,118,765 B (−2.4 %) | 149,617,000 B | `63b521c9890bf74f` |
+| knights | 76 / 251 s | 710,136,573 B (−1.9 %) | 194,827,122 B | `e3949e5b6a5f2419` |
+| ntg | 66 / 344 s | 1,226,984,381 B (−2.9 %) | 356,586,351 B | `528c63c25e84b758` |
+| rag | 187 / 846 s | 966,851,765 B (−3.3 %) | 274,505,286 B | `c6b7e3aa77847e33` |
+| robo | 189 / 791 s | 964,096,813 B (−3.4 %) | 273,731,314 B | `12176621e1fb1475` |
+| logic | 103 / 554 s | 1,226,548,845 B (−2.9 %) | 356,410,503 B | `93d4b966273a200d` |
+| lag | 55 / 269 s | 1,228,786,461 B (−2.9 %) | 357,071,910 B | `523f6c83e9802d87` |
+
+Probes: every catalog probe (24) closes with no message natively and on its
+snapshot, and every negative control fails on both. The all-level sweep
+(`scripts/sweep/`, `wasm/PORTING.md` §7; `wasm/UX-PARITY.md`, "Lean 4.36 on
+the toolchain release"): 826 levels, (a) 0, (c) 0, the same messages natively
+and on wasm for every level; with RAG Lecture14/1 counted with its real proof
+the counts equal 4.35's. The runtime is 109,545,400 B (110 MB, 8 chunks), the
+core pack 119.7 MB.
 
 ## The qed64 dependency
 
@@ -419,11 +514,51 @@ library API, §10 lean4game's migration list) and `embedding/closure.json`
   means v1) is not listed: without that, an old worker would pass staging and
   fail every boot on a gzip (v2) runtime (`scripts/stage-workers.test.mjs`).
 
-Current pin: qed64 **`73d7f3b`** (`73d7f3b363b49909d6d1ac0fade8885b0312dc6c`,
+Current pin: qed64 **`472ceeb`** (`472ceebdd805f1de01c0637a9e73b8faf552a54f`,
+QED64 `main`, committed 2026-11-21, pinned here with the Lean 4.36 port
+2026-11-23; `EMBED_API_REVISION` `1.3.0`, the closure's kernel floor still
+0032, `runtime.manifestSchemas` v1 and v2, the game's release runtime
+`wasm64-24f92aa50d027c97` patch 0048). 173 commits over `73d7f3b`; the rows
+are QED64's `docs/EMBEDDING.md` §12 (from `1.0.0` on) and, before it,
+`docs/history/EMBEDDING-PRE-V1.md` (`git show 472ceeb:docs/history/…`: not in
+the package). What reaches the game:
+
+- **The exit hook by identity** (`58e1918`, the review's K6) — required on
+  this runtime: Emscripten 7.0.0 sorts `proxiedFunctionTable`
+  (`[exitOnMainThread, _proc_exit, …]`); `73d7f3b`'s worker hooked by
+  position, and an exit then read as a wedge after about 30 s. The boot line
+  now names where it found them: `[boot] runtime mailbox: message
+  notifications (no Atomics.waitAsync); FileWorker exit hooked (_proc_exit at
+  [1], exitOnMainThread at [0])` (every 4.36 run).
+- **R7a** (`f83bc70`): the worker no longer wraps the glue's `checkMailbox`
+  and no longer counts proxied calls or rescues (it read the notification
+  word through a regex over the glue's source; it never fired in the field);
+  the 1 s mailbox kick runs every tick, uncounted, and
+  `status().liveness.rescues` stays 0 for v1 readers.
+- **The FS fallback** (`1815db1`): `WORKERFS`/`NODEFS` come from `Module`
+  first (7.0.0 has no `FS.filesystems`); **HARDENING #94** (`405a985`):
+  Lean's own threads use message mode too. No code change here for either.
+- **`annotateStackLimit` / `STACK_LIMIT_NOTE`** (§7.10): the game's
+  translation layer appends QED64's note to every stack-guard error
+  (`client/src/wasm/game-translation.ts` `withStackLimitNotes`).
+- Breaking rows between the pins touch nothing the game uses: `pre.10`
+  (packs leave the browser: `profiles` is validated, then ignored —
+  `game-boot.ts` still passes `profiles: "none"`), `pre.11` (eleven barrel
+  exports removed, none imported here). The game matches none of QED64's
+  reworded texts (the halted note, "restarting with exact imports", the
+  refused-header ending that kernel 0046 dropped); `headerRefused` is read by
+  phase and `header.missing`.
+- Checks: `worker-liveness.test.ts` runs the pinned `lean.worker.js` against
+  7.0.0's table order, 6.0.5's and neither at a fixed place (11/11; the same
+  file fails on `73d7f3b`'s worker at the 7.0.0 order), `stage-workers.sh
+  --check` (patch 0048 ≥ floor 0032; schema v1 listed).
+
+Pin `73d7f3b` (`73d7f3b363b49909d6d1ac0fade8885b0312dc6c`,
 QED64 `main`, committed 2026-10-19, pinned here with the Lean 4.35 port
-2026-10-23; `EMBED_API_REVISION` `1.0.0-pre.8`, the closure's kernel floor
-still 0032, the game's release runtime `wasm64-36d7f415704473d9` patch
-0042). 42 commits over `385a1ac`; what reaches the game:
+2026-10-23 — the live site's until this branch merges; `EMBED_API_REVISION`
+`1.0.0-pre.8`, the closure's kernel floor still 0032, the release runtime
+`wasm64-36d7f415704473d9` patch 0042). 42 commits over `385a1ac`; what
+reached the game:
 
 - **HARDENING #70, synchronous elaboration**: the worker starts the
   FileWorker with `RESIDENT_ARGV = ["--worker", "-Dserver.reportDelayMs=0",
@@ -463,7 +598,7 @@ still 0032, the game's release runtime `wasm64-36d7f415704473d9` patch
 
 Pin `385a1ac` (`385a1ac5f3bc33cd607c1cc2d03f4d8979ef4684`,
 QED64 `main`, committed 2026-10-08, pinned here 2026-10-09 — the live
-site's pin until this branch merges;
+site's pin until the Lean 4.35 port merged;
 `EMBED_API_REVISION` `1.0.0-pre.7`, the closure's kernel floor still 0032,
 the release runtime `wasm64-57ae00dc5f6ce958` patch 0036). What it
 brought, and what this side changed for it:
@@ -681,7 +816,23 @@ exitOnMainThread, …]`, `waitAsyncPolyfilled`, `checkMailbox`, the
 `__emscripten_check_mailbox` export and `waitingAsync=pthread_ptr+204` are
 all present; the browser drills confirm the worker boots in message mode
 with the exit hook and the mailbox word located (wasm/UX-PARITY.md,
-"Freeze fix (HARDENING #52) 2026-10-02"). The game side
+"Freeze fix (HARDENING #52) 2026-10-02").
+
+*Since the qed64 `472ceeb` pin (2026-11-23, the Lean 4.36 port; the kernel's
+consumer note CN-lean4game (a)):* the worker no longer wraps `checkMailbox`
+and counts neither proxied calls nor rescues (QED64's review R7a: the rescue
+count read the mailbox word through a regex over the glue's source and never
+fired in the field); the 1 s kick still serves the mailbox every tick,
+uncounted, and `status().liveness.rescues` stays 0. The exit hook finds
+`_proc_exit` and `exitOnMainThread` by identity at any index (K6) and names
+both in its boot line. Checked by grep on the 4.36 runtime's `lean.js`
+(sha256 `cfeb0559…`, Emscripten 7.0.0): `proxiedFunctionTable=
+[exitOnMainThread,_proc_exit,…]` (sorted: 6.0.5's position no longer holds),
+`waitAsyncPolyfilled`, `var checkMailbox`, `__emscripten_check_mailbox` and
+`waitingAsync=pthread_ptr+204` present, no `FS.filesystems` (the worker takes
+`WORKERFS` from `Module`). `client/src/wasm/worker-liveness.test.ts` runs the
+pinned worker against 7.0.0's order, 6.0.5's and neither at a fixed index.
+The game side
 (`client/src/wasm/death-kind.ts`, `game-boot.ts`): "wedged" and "exit" are
 runtime verdicts — never held for the network and never probed as a link
 problem; a "wedged" reboot shows "the checker stalled and is restarting —
@@ -729,7 +880,7 @@ between the stage-1 libraries and the final link, which the kernel's own
 generated, and finished the link), and the gate was advisory on such pins
 (under the proxied main the process never exits in Node). Since the
 toolchain release (2026-10-06) the kernel floor is the record's
-`kernel.patch` (`0036` today, "Toolchain dependency"), the runtime is the
+`kernel.patch` (`0048` at the Lean 4.36 pin, "Toolchain dependency"), the runtime is the
 release's, and the lane builds no kernel; the bake lane's
 `--verify-snapshots` probes remain the acceptance test.
 
@@ -905,8 +1056,8 @@ What a clone contains: the client and server sources, the qed64 pin
 no QED64 checkout, no git or SSH for it), the compiled gamedata of every catalog
 game (`client/public/data`, tracked), the digest manifests of every served
 artifact, and every game's port as a patch (`wasm/patches`). What it does not
-contain: the served binaries of Lean 4.35 and the ten games, which are the Lean
-runtime chunks (106 MB), the environment snapshots (2.5 GB) and the core library
+contain: the served binaries of Lean 4.36 and the ten games, which are the Lean
+runtime chunks (110 MB), the environment snapshots (2.4 GB) and the core library
 pack (120 MB). To play, fetch the first two from the live site. To change them,
 rebuild them with `wasm/build-from-source.sh` (below).
 
@@ -1006,9 +1157,9 @@ byte-identical (22/22 oleans) to the build in the emsdk image.
 | --- | --- | --- |
 | preflight | the release record (canonical, self-digest), installed tools == record == lockfile, the Mathlib packs' compiler == `native64.commit`, the files a clone needs are tracked by git (the record, `wasm/docker/Dockerfile`, `wasm/scripts/tree-stamp.py`, every catalog patch; warns), qed64 pin, the workers' kernel floor (`stage-workers.sh --check`), `games-manifest.mjs --check`, which olean trees the record still accepts (stamps), Node ≥ 24, python3/rsync/openssl, disk; when a Docker lane is selected (release, trees, games, bake with `--verify-snapshots`): Docker reachable, the native image present (built when missing) and runnable for the record's platform — a hard failure, before any fetch | — |
 | release | `lean4-wasm64 fetch --id --digest` into `wasm/out/release/<id>/mirror` (runtime manifest + chunks, `lean-core`, `mathlib-essential`, `mathlib-game-extra`, `native64`, module lists, tools; every byte sha256-checked, a rerun keeps what is verified); the fetched `release.json` must be the tracked record byte for byte; `fetch --only runtime` from the mirror into `…/artifact` (`bin/lean.js`, `lean.wasm`, `leanmake`) and the build id recomputed from `bin/lean.wasm`; the tools tgz's sha512 == the lockfile's integrity; `native64.tar.gz` unpacked once per release and its `lean --version` checked (a failing `docker run` is reported, not a silent exit) | network once (~2.3 GB), 7 min at ~5 MB/s |
-| trees | `unpack` the three packs fat into `lib-tree` and `unpack --slim` into `lib-tree-slim`; every module of the release's two lists must have an olean; Lake facets from the native compiler's `lib/lean` merged into the trees (`mathlib-game-extra` ships `Lake.Util.Casing` itself, so a separate `LEAN_PATH` entry would hide the rest of Lake); the Lake facets a pack ships too must be byte-identical to native64's; while the packs lack `Batteries.Tactic.OpenPrivate` (Lean 4.35), the vendored copy (`vendor/batteries`) compiled and merged into the base tree; lean-i18n (`vendor/i18n`) and `server/GameServer` (with `GameServer.RunnerCheck`, which no game imports) compiled with the native compiler → `lib-tree-gamebase` (fat, compiles) and `lib-tree-gamebase-slim` (bakes); `server/Test/RunnerGrouping.lean` run on `lib-tree-gamebase` in `wasm/out/runner-test` (a long proof shows the same with `Runner`'s blocks and without; it must exit 0); last, the base stamp `wasm/out/trees/gamebase.stamp` (packs, native64 and the sha256 of those compiled sources) | Docker; 2–3.5 min |
-| games | refuses base trees whose stamp is not the record's; per selected catalog row: clone `source.url` @ `rev` + `git am` the patch when `src` is absent, and refuse an existing checkout whose `HEAD` tree is not `rev` + the patch (delete it: the lane clones it again); then, before any compile, `scripts/game-roots.mjs --check` (`wasm/mathlib-roots.txt` lists their imports, and each resolves in the release's two lists or `vendor/batteries`); per row, compile with the native compiler and the row's `leanOptions` (`-D` flags) → gamedata, echoing the warnings of modules that compile; put back the `.pot` templates the compile regenerates, from a copy taken before it (only those — translations beside them are left alone; no git command); overlay a per-game tree — **slim** by default (on `lib-tree-gamebase-slim`; `SLIM_TREES=0` = fat); check every level's reference proof natively against it with `Runner`'s blocks forced on every proof and with none (`games-manifest.mjs --grouping-check`, `server/GameServer/RunnerCheck.lean`; levels whose proof it cannot take out are listed as skipped): each must show the same goals, hints, messages and verdict; then stamp the tree (`lib-tree-<snapshot>.stamp`: the base stamp + `source <rev> <patch sha256>`), so a game that fails the check has no tree the bake accepts | Docker, one compile at a time |
-| bake | refuses a per-game tree whose stamp is not the record's and the row's; `bake-snapshot.mjs` per selected game, in place in `node_modules/qed64`, against the release's runtime (`--artifact`), the per-game tree (`--lib`), `--work wasm/out/bake-work`, `--out wasm/out/staging/<build id>/snapshots`, `--roots Game,GameServer.Runner` (the entry's `roots` = its `imports`), reserve = the row's `reserveBytes`; no environment flag (the release's runtime admits the games' legacy oleans under the wasm target by itself); raw size checked against the row's `expectedRaw` when its `runtime` equals this run's pairing key — the build id, plus `+slim` for slim trees — ±5 % stops the run, otherwise the value to paste is printed; raw > reserve only warns; superseded `.snapz` pruned; `--verify-snapshots`: every catalog probe of the row (`probe`, `probe2`, …: `games-manifest.mjs --probes`; each the document the browser sends, the client's `RUNNER_PRELUDE` included) through `snapshot-probe.mjs --via-mem` (load path + env-cache hit) and natively against the same per-game tree, each closing with no message on both; the negative control must fail with an error on both | the browser lock on a shared host; ~10 min per game |
+| trees | `unpack` the three packs fat into `lib-tree` and `unpack --slim` into `lib-tree-slim`; every module of the release's two lists must have an olean; Lake facets from the native compiler's `lib/lean` merged into the trees (`mathlib-game-extra` ships `Lake.Util.Casing` itself, so a separate `LEAN_PATH` entry would hide the rest of Lake); the Lake facets a pack ships too must be byte-identical to native64's; lean-i18n (`vendor/i18n`) and `server/GameServer` (with `GameServer.RunnerCheck`, which no game imports) compiled with the native compiler → `lib-tree-gamebase` (fat, compiles) and `lib-tree-gamebase-slim` (bakes); `server/Test/RunnerGrouping.lean` (a long proof shows the same with `Runner`'s blocks and without) and `server/Test/DocComment.lean` (the game commands' doc comments reach the game data) run on `lib-tree-gamebase` in `wasm/out/runner-test` (each must exit 0); last, the base stamp `wasm/out/trees/gamebase.stamp` (packs, native64 and the sha256 of those compiled sources) | Docker; 2–3.5 min |
+| games | refuses base trees whose stamp is not the record's; per selected catalog row: clone `source.url` @ `rev` + `git am` the patch when `src` is absent, and refuse an existing checkout whose `HEAD` tree is not `rev` + the patch (delete it: the lane clones it again); then, before any compile, `scripts/game-roots.mjs --check` (`wasm/mathlib-roots.txt` lists their imports, and each resolves in the release's two lists); per row, compile with the native compiler and the row's `leanOptions` (`-D` flags) → gamedata, echoing the warnings of modules that compile; put back the `.pot` templates the compile regenerates, from a copy taken before it (only those — translations beside them are left alone; no git command); overlay a per-game tree — **slim** by default (on `lib-tree-gamebase-slim`; `SLIM_TREES=0` = fat); check every level's reference proof natively against it with `Runner`'s blocks forced on every proof and with none (`games-manifest.mjs --grouping-check`, `server/GameServer/RunnerCheck.lean`; levels whose proof it cannot take out are listed as skipped): each must show the same goals, hints, messages and verdict; then stamp the tree (`lib-tree-<snapshot>.stamp`: the base stamp + `source <rev> <patch sha256>`), so a game that fails the check has no tree the bake accepts | Docker, one compile at a time |
+| bake | refuses a per-game tree whose stamp is not the record's and the row's; `bake-snapshot.mjs` per selected game, in place in `node_modules/qed64`, against the release's runtime (`--artifact`), the per-game tree (`--lib`), `--work wasm/out/bake-work`, `--out wasm/out/staging/<build id>/snapshots`, `--roots Game,GameServer.Runner` (the entry's `roots` = its `imports`), reserve = the row's `reserveBytes`; no environment flag (the release's runtime admits the games' legacy oleans under the wasm target by itself); raw size checked against the row's `expectedRaw` when its `runtime` equals this run's pairing key — the build id, plus `+slim` for slim trees — ±5 % stops the run, otherwise the value to paste is printed; raw > reserve only warns; superseded `.snapz` pruned; `--verify-snapshots`: every catalog probe of the row (`probe`, `probe2`, …: `games-manifest.mjs --probes`; each the document the browser sends, the client's `RUNNER_PRELUDE` included) through `snapshot-probe.mjs --via-mem` (load path + env-cache hit) and natively against the same per-game tree, each closing with no message on both; the negative control must fail with an error on both; after each bake, its part of `wasm/out/logs/bake.log` is read for `^bake-snapshot: verdict ` (QED64's D6 line on stderr: a Lean failure the bake still indexes with exit 0): a match drops the entry from the staging `index.json` and `index.<build id>.json`, deletes its `.snapz` and stops the lane naming the verdict | the browser lock on a shared host; ~1-10 min per game |
 | bundle | refuses unless every snapshot the served index will hold pairs with the release's runtime; stages `stage-game-assets.sh`, the release's runtime manifest + chunks and `lean-core` pack into `client/public`, writes the site-owned `profiles/index.json`, `stage-snapshots.py` for the selected names from `wasm/out/staging/<build id>/snapshots` (which refuses an index mixing runtimes), client build | — |
 
 Why two probes: `snapshot-probe.mjs` compiles through the runtime's
