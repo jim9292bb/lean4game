@@ -1,0 +1,46 @@
+/* vercel.json, the headers of the Vercel test site: `node --test infra/vercel.test.mjs`.
+ * That site has no Worker, so what infra/worker.js answers is written out there a
+ * second time; this keeps the copy equal. A source is read here as an anchored regular
+ * expression, which the few sources of that file are. */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { CONTENT_SECURITY_POLICY, isImmutable } from "./worker.js";
+
+const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+/** The headers of a path: every rule that matches, a later one over an earlier one. */
+const headersOf = (path) => Object.fromEntries(config.headers
+  .filter((rule) => new RegExp(`^${rule.source}$`).test(path))
+  .flatMap((rule) => rule.headers.map((h) => [h.key.toLowerCase(), h.value])));
+
+const IMMUTABLE = "public, max-age=31536000, immutable", REVALIDATE = "public, max-age=0, must-revalidate";
+const PATHS = [
+  "/", "/index.html", "/sw.js", "/api/games", "/region-codec.wasm", "/snapshot-parts.worker.js", "/workers/lean.worker.js",
+  "/assets/index-D0iGDiga.js", "/assets/codicon.ttf", "/assets/extensionHost.worker-XjPZH_rn.js",
+  "/data/g/ZRTMRH/LinearAlgebraGame/game.json",
+  "/runtime/runtime-manifest.json", "/runtime/chunks/lean.wasm.0c8b8b141637125c3184.gz.part-003",
+  "/profiles/index.json", "/snapshots/index.json",
+  "/snapshots/lag.523f6c83e9802d87.snapz", "/snapshots/lag.523f6c83e9802d87.g1-000.snapz",
+];
+
+test("every path is cross-origin isolated, under the Worker's policy", () => {
+  for (const path of PATHS) {
+    const h = headersOf(path);
+    assert.equal(h["cross-origin-opener-policy"], "same-origin", path);
+    assert.equal(h["cross-origin-embedder-policy"], "require-corp", path);
+    assert.equal(h["cross-origin-resource-policy"], "same-origin", path);
+    assert.equal(h["content-security-policy"], CONTENT_SECURITY_POLICY, path);
+  }
+});
+
+test("what is cached for good is what the Worker caches for good", () => {
+  for (const path of PATHS) assert.equal(headersOf(path)["cache-control"], isImmutable(path) ? IMMUTABLE : REVALIDATE, path);
+});
+
+test("a snapshot this site does not hold keeps no rule that would cache its 404", () => {
+  assert.equal(headersOf("/snapshots/nng4.0123456789abcdef.snapz")["cache-control"], REVALIDATE);
+});
+
+test("the parts go out as opaque bytes, so no cache on the way compresses them", () => {
+  for (const path of PATHS.filter((p) => /\.snapz$|\.part-/.test(p))) assert.equal(headersOf(path)["content-type"], "application/octet-stream", path);
+});

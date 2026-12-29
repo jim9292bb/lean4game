@@ -350,6 +350,22 @@ such as `testgame.8c34115c6d4b983f.snapz`):
 - `curl -sI …/runtime/chunks/x.part-000`: 404, `no-store`.
 - Open a level on a fresh profile, then reload it offline ("The service worker").
 
+## A test site on Vercel
+
+For trying a branch on real networks and other browsers without a Cloudflare
+account: `vercel.json` and `scripts/build-vercel.sh` make a plain static site that
+holds the Linear Algebra Game alone. No Worker, no R2, no secrets. Every other game's
+tile is there and its snapshot is not, so it does not start.
+
+The build fetches the runtime and `lag` from the live site (0.47 GB, verified), makes
+the compressed copies and proves them, builds the client, and puts the gzip runtime
+manifest at the URL a boot reads. What `infra/worker.js` answers is written out in
+`vercel.json`; `infra/vercel.test.mjs` compares the two. It has to be a build from
+git: the CLI uploads at most 100 MB on the free plan, and the site is 0.6 GB.
+
+The free plan's 100 GB a month is about 900 first visits. This is not the live site:
+how Cloudflare caches and sends the same files is not measured here.
+
 ## Adding a game
 
 The catalog (`wasm/catalog.json`) is the only place a game is named; the
