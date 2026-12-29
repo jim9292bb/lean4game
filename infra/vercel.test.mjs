@@ -13,7 +13,7 @@ const headersOf = (path) => Object.fromEntries(config.headers
   .filter((rule) => new RegExp(`^${rule.source}$`).test(path))
   .flatMap((rule) => rule.headers.map((h) => [h.key.toLowerCase(), h.value])));
 
-const IMMUTABLE = "public, max-age=31536000, immutable", REVALIDATE = "public, max-age=0, must-revalidate";
+const IMMUTABLE = /^public, max-age=31536000, immutable(, no-transform)?$/, REVALIDATE = /^public, max-age=0, must-revalidate$/;
 const PATHS = [
   "/", "/index.html", "/sw.js", "/api/games", "/region-codec.wasm", "/snapshot-parts.worker.js", "/workers/lean.worker.js",
   "/assets/index-D0iGDiga.js", "/assets/codicon.ttf", "/assets/extensionHost.worker-XjPZH_rn.js",
@@ -34,13 +34,21 @@ test("every path is cross-origin isolated, under the Worker's policy", () => {
 });
 
 test("what is cached for good is what the Worker caches for good", () => {
-  for (const path of PATHS) assert.equal(headersOf(path)["cache-control"], isImmutable(path) ? IMMUTABLE : REVALIDATE, path);
+  for (const path of PATHS) assert.match(headersOf(path)["cache-control"], isImmutable(path) ? IMMUTABLE : REVALIDATE, path);
 });
 
 test("a snapshot this site does not hold keeps no rule that would cache its 404", () => {
-  assert.equal(headersOf("/snapshots/nng4.0123456789abcdef.snapz")["cache-control"], REVALIDATE);
+  assert.match(headersOf("/snapshots/nng4.0123456789abcdef.snapz")["cache-control"], REVALIDATE);
 });
 
-test("the parts go out as opaque bytes, so no cache on the way compresses them", () => {
-  for (const path of PATHS.filter((p) => /\.snapz$|\.part-/.test(p))) assert.equal(headersOf(path)["content-type"], "application/octet-stream", path);
+/* Vercel adds brotli to an application/octet-stream response (seen 2026-12-29, though its
+ * list of compressed types does not name it), and the qed64 workers refuse a runtime part
+ * that comes with a Content-Encoding: Lean does not start. */
+test("the parts go out in a way Vercel does not compress", () => {
+  const parts = PATHS.filter((p) => /\.snapz$|\.part-/.test(p));
+  assert.equal(parts.length, 3);
+  for (const path of parts) {
+    const h = headersOf(path);
+    assert.ok(h["content-type"] === "application/gzip" || /\bno-transform\b/.test(h["cache-control"]), path);
+  }
 });
