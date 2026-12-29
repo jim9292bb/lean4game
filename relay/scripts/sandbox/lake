@@ -1,0 +1,52 @@
+#!/bin/bash
+
+# Stands in for `lake` when the Lean server calls it, see `relay/src/leanLauncher.ts`.
+#
+# For every document it opens, Lean asks `lake setup-file` where the imported modules are and
+# which options to use. This takes seconds with Mathlib, but the answer doesn't change until the
+# game is built again. So it is answered from the cache if possible.
+#
+# LEAN4GAME_LAKE   : the real `lake`
+# LEAN4GAME_SETUP  : the folder with the cached answers. Lean, i.e. the player, must not be able
+#                    to write to it, as it is shared by all players of the game.
+# LEAN4GAME_RECORD : if set, the question and Lake's answer are written to file descriptor 3
+
+real_lake() {
+  LAKE="$LEAN4GAME_LAKE" "$LEAN4GAME_LAKE" "$@"
+}
+
+if [ "$1" != "setup-file" ]; then
+  real_lake "$@"
+  exit
+fi
+
+# The header of the document is passed on stdin if there is an argument `-`
+key_args=()
+input=""
+for arg in "$@"; do
+  case "$arg" in
+    # These only forbid Lake to build what is missing. Only successful answers are cached, and
+    # these don't depend on it.
+    --no-build | --no-cache) continue ;;
+    -) IFS= read -r -d '' input ;;
+  esac
+  key_args+=("$arg")
+done
+
+key=$({ printf '%s\0' "${key_args[@]}"; printf '%s' "$input"; } | sha256sum)
+key=${key%% *}
+
+if [ -s "$LEAN4GAME_SETUP/$key" ]; then
+  exec cat "$LEAN4GAME_SETUP/$key"
+fi
+
+if [ -z "$LEAN4GAME_RECORD" ]; then
+  printf '%s' "$input" | real_lake "$@"
+  exit
+fi
+
+answer=$(printf '%s' "$input" | real_lake "$@")
+code=$?
+[ "$code" -eq 0 ] && printf '%s\n%s\n' "$key" "$answer" >&3
+printf '%s\n' "$answer"
+exit "$code"

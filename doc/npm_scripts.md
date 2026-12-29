@@ -31,4 +31,6 @@ For example for `npm start`, `npm run production`, `npm run start:relay`.
 | `PORT` | a number | `8080` | sets the port for the backend server |
 | `API_PORT` | a number | `undefined` | TODO: describe |
 | `NO_BWRAP` | `true`, `false` | `false` | to disable to use of `bubblewrap` in production mode. This means `Lean` runs without any container on your system, which imposes a security risk! |
+| `WARM_POOL` | e.g. `leanprover-community/nng4=2,hhu-adam/robo=1` | `zrtmrh/linearalgebragame=2` | the number of Lean servers per game which are kept ready for the next players, see [preloading](preloading.md). Leave it empty to disable this. Only in production mode on Linux. |
+| `ALWAYS_USE_LAKE` | `true`, `false` | `false` | to start the Lean servers with `lake serve`, see [preloading](preloading.md) |
 | ... |  |  | TODO |

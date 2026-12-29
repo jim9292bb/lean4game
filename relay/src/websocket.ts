@@ -2,7 +2,6 @@ import anonymize from 'ip-anonymize';
 import * as jsonrpcserver from 'vscode-ws-jsonrpc/server';
 import { IWebSocket, WebSocketMessageReader, WebSocketMessageWriter } from 'vscode-ws-jsonrpc';
 import { WebSocket, WebSocketServer } from 'ws';
-import { ChildProcess } from 'child_process';
 import { GameManager, GameSession } from './serverProcess.js'
 import { IncomingMessage } from 'http';
 import { randomUUID, UUID } from 'crypto';
@@ -12,7 +11,6 @@ interface Player {
   currentGame: string
   anonIP: string
   lang: string
-  process: ChildProcess
 }
 
 interface PlayerMeasurement {
@@ -76,10 +74,11 @@ export class GameSessionsObserver {
    */
   startObservedGame(ws: WebSocket, req: IncomingMessage) {
     const ip = anonymize(req.headers['x-forwarded-for'] as string || req.socket.remoteAddress);
-    let gameSession: GameSession = this.gameManager.startGame(req, ip)
-    let ps = gameSession.process
-    let game = gameSession.game
-    let gameDir = gameSession.gameDir
+    const gameSession: GameSession | undefined = this.gameManager.startGame(req, ip)
+    if (!gameSession) {
+      ws.close()
+      return
+    }
 
     const langRegex: RegExp = /^[a-zA-Z-]+(?=,)/
     let lang = "en-US"
@@ -88,7 +87,7 @@ export class GameSessionsObserver {
       lang = langRegex.exec(req.headers['accept-language'])[0]
     }
 
-    this.addPlayerConnection(ws, game, ip, ps, lang);
+    this.addPlayerConnection(ws, gameSession.name, ip, lang);
 
     //this.socketCounter++
 
@@ -105,10 +104,10 @@ export class GameSessionsObserver {
     const socketConnection = jsonrpcserver.createConnection(reader, writer, () => {
       ws.close()
     });
-    const serverConnection = jsonrpcserver.createProcessStreamConnection(this.players.get(ws).process);
+    const serverConnection = gameSession.connection;
 
     this.gameManager.messageTranslation(
-      socketConnection, serverConnection, gameDir, gameSession.usesCustomLeanServer
+      socketConnection, serverConnection, gameSession.game, gameSession.usesCustomLeanServer
     )
 
     socketConnection.onClose(() => {
@@ -137,14 +136,13 @@ export class GameSessionsObserver {
     return Array.from(this.wss.clients);
   }
 
-  private addPlayerConnection(ws: WebSocket, game: string, ip: string, ps: ChildProcess, lang: string) {
+  private addPlayerConnection(ws: WebSocket, game: string, ip: string, lang: string) {
     let playerId: UUID = randomUUID();
     this.players.set(ws, {
       id: playerId,
       currentGame: game,
       anonIP: ip,
-      lang: lang,
-      process: ps
+      lang: lang
     }
     );
   }

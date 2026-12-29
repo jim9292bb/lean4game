@@ -124,3 +124,7 @@ module.exports = {
 ```
 
 Having done that you should now be able to access your hosted Lean4Game instance via the domain that has been specified during the setup of the nginx server. For more information on how to maintain your established server, please refer to the [server maintenance documentation](server.md).
+
+## Loading Times
+
+Loading a game with Mathlib takes several seconds. If you have enough RAM, you can keep some Lean servers ready for the games which are played the most, see [Preloading of Lean servers](preloading.md).

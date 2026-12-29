@@ -1,73 +1,91 @@
-import * as cp from 'child_process';
 import { ChildProcess } from 'child_process';
 import { IncomingMessage } from 'http';
 import * as jsonrpcserver from 'vscode-ws-jsonrpc/server';
 import fs from 'fs';
 import path from 'path';
+import { LeanLauncher, documentUri, levelHeader } from './leanLauncher.js';
+import { Game, connectToServer, spawnCustomServer, spawnLakeServe } from './sandbox.js';
+import { WarmPool, createPooledConnection, parsePoolSizes } from './warmPool.js';
 
 type Tag = { owner: string; repo: string; };
 export type GameSession = {
-  process: ChildProcess,
-  game: string,
-  gameDir: string,
+  connection: jsonrpcserver.IConnection,
+  /** as requested by the player, e.g. `leanprover-community/NNG4` */
+  name: string,
+  game: Game,
   usesCustomLeanServer: boolean
 }
 const environment = process.env.NODE_ENV;
 const isDevelopment = environment === 'development';
-const noBwrap = process.env.NO_BWRAP == "true"
+
+/**
+ * The number of Lean servers to keep ready for each game, with the imports of the first level
+ * already loaded. Each of them takes about 0.5 GB of RAM, plus the size of the imported files (4 GB
+ * for Mathlib) which is shared by all servers of the same game.
+ *
+ * Overwritten by the environment variable `WARM_POOL`.
+ */
+const DEFAULT_POOL = "zrtmrh/linearalgebragame=2"
 
 export class GameManager {
-  queueLength: {}
-  queue: {}
   urlRegEx: RegExp
   dir: string
+  launcher: LeanLauncher
+  pool: WarmPool
 
   constructor(directory: string) {
-    /**
-     * Add a game here if the server should keep a queue of pre-loaded games ready at all times.
-     *
-     * IMPORTANT! Tags here need to be lower case!
-    */
-    this.queueLength = {
-      "g/hhu-adam/robo": 2,
-      "g/leanprover-community/nng4": 5,
-      "g/djvelleman/stg4": 2,
-      "g/trequetrum/lean4game-logic": 2,
-    };
-    /** We keep queues of started Lean Server processes to be ready when a user arrives */
-    this.queue = {};
     this.urlRegEx = /^\/websocket\/g\/([\w.-]+)\/([\w.-]+)$/;
     this.dir = directory
+    // During development, games may be modified at any time. Outside of Linux, there is no `/proc`.
+    const enabled = !isDevelopment && process.platform === 'linux'
+    this.launcher = new LeanLauncher(
+      path.join(directory, '..', '..', '..', 'cache'),
+      enabled && process.env.ALWAYS_USE_LAKE != "true"
+    )
+    this.pool = new WarmPool(
+      parsePoolSizes(enabled ? process.env.WARM_POOL ?? DEFAULT_POOL : ""),
+      this.launcher,
+      tag => {
+        const [, owner, repo] = tag.split('/')
+        const available = fs.existsSync(path.join(this.dir, '..', '..', '..', 'games', owner, repo, '.lake', 'gamedata', 'game.json'))
+        return available && !this.getCustomLeanServer(owner, repo) ? this.getGame(owner, repo) : undefined
+      },
+      game => this.createGameProcess(game),
+    )
+    this.pool.start()
   }
 
-  startGame(req: IncomingMessage, ip: string): GameSession{
-    let ps: ChildProcess
+  startGame(req: IncomingMessage, ip: string): GameSession | undefined {
     const reRes = this.urlRegEx.exec(req.url);
 
     if (!reRes) { console.error(`Connection refused because of invalid URL: ${req.url}`); return; }
-    const reResTag: Tag = { owner: reRes[1], repo: reRes[2] };
-    const tag = this.getTagString(reResTag);
-    const game = `${reResTag.owner}/${reResTag.repo}`
-    const customLeanServer = this.getCustomLeanServer(reResTag.owner, reResTag.repo)
+    const [, owner, repo] = reRes;
+    const game = this.getGame(owner, repo)
+    if (!game) return;
 
-    if (!this.queue[tag] || this.queue[tag].length == 0) {
-      ps = this.createGameProcess(reResTag.owner, reResTag.repo, customLeanServer);
-      // TODO (Matvey): extract further information from `req`, for example browser language.
-      console.log(`[${new Date()}] Socket opened by ${ip} on ${game}`);
-    } else {
-      console.info('Got process from the queue');
-      ps = this.queue[tag].shift(); // Pick the first Lean process; it's likely to be ready immediately
-      this.fillQueue(reResTag);
+    const name = `${owner}/${repo}`
+    console.log(`[${new Date()}] Socket opened by ${ip} on ${name}`);
+    // TODO (Matvey): extract further information from `req`, for example browser language.
+
+    const customLeanServer = this.getCustomLeanServer(owner, repo)
+    if (customLeanServer) {
+      const process = this.watchProcess(spawnCustomServer(game, customLeanServer))
+      return { connection: connectToServer(process), name, game, usesCustomLeanServer: true }
     }
+    const connection = this.pool.has(game)
+      ? createPooledConnection(game, this.pool, () => this.createGameProcess(game))
+      : connectToServer(this.createGameProcess(game))
+    return { connection, name, game, usesCustomLeanServer: false }
+  }
 
-    if (ps == null) {
-      console.error(`[${new Date()}]server process is undefined/null`);
-      return;
-    }
-
-    const gameDir = this.getGameDir(reResTag.owner, reResTag.repo)
-
-    return {process: ps, game: game, gameDir: gameDir, usesCustomLeanServer: customLeanServer !== null }
+  getGame(owner: string, repo: string): Game | undefined {
+    const dir = this.getGameDir(owner, repo);
+    if (!dir) return undefined;
+    // TestGame doesn't have its own copy of the server and needs lean4game as a local dependency
+    const bwrapOptions = owner == "test"
+      ? ["--bind", path.join(this.dir, '..', '..', '..', 'server'), "/server"]
+      : []
+    return { tag: this.getTagString({ owner, repo }), dir, bwrapOptions }
   }
 
   getCustomLeanServer(owner, repo) : string | null {
@@ -80,36 +98,11 @@ export class GameManager {
     }
   }
 
-  createGameProcess(owner: string, repo: string, customLeanServer: string | null) {
-    let game_dir = this.getGameDir(owner, repo);
-    if (!game_dir) return;
+  createGameProcess(game: Game): ChildProcess {
+    return this.watchProcess(this.launcher.start(game) ?? spawnLakeServe(game))
+  }
 
-    let serverProcess: cp.ChildProcessWithoutNullStreams;
-    if (noBwrap || isDevelopment) {
-      if (customLeanServer) {
-        // If the game still uses a custom Lean server, use it.
-        // Note: `cwd` is important to be the `bin` directory as `Watchdog` calls `./gameserver` again
-        serverProcess = cp.spawn(
-          "./" + path.basename(customLeanServer),
-          ["--server", game_dir],
-          { cwd: path.dirname(customLeanServer) }
-        );
-      } else {
-        serverProcess = cp.spawn("lake", ["serve", "--"], { cwd: game_dir });
-      }
-    } else {
-      let cmd = "../../scripts/bubblewrap.sh"
-      let options = [game_dir, customLeanServer ? "true" : "false"]
-      if (owner == "test") {
-        // TestGame doesn't have its own copy of the server and needs lean4game as a local dependency
-        const lean4GameFolder = path.join(this.dir, '..', '..', '..', 'server')
-        options.push(`--bind ${lean4GameFolder} /server`)
-      }
-
-      serverProcess = cp.spawn(cmd, options,
-        { cwd: this.dir });
-    }
-
+  private watchProcess(serverProcess: ChildProcess): ChildProcess {
     serverProcess.on('error', error => console.error(`[${new Date()}] Launching Lean Server failed: ${error}`));
     if (serverProcess.stderr !== null) {
       serverProcess.stderr.on('data', data => console.error(`[${new Date()}] Lean Server: ${data}`)
@@ -118,31 +111,13 @@ export class GameManager {
     return serverProcess;
   }
 
-  /**
-   * start Lean Server processes to refill the queue
-   */
-  fillQueue(tag: { owner: string; repo: string; }) {
-    const tagString = this.getTagString(tag);
-    while (this.queue[tagString].length < this.queueLength[tagString]) {
-      let serverProcess: cp.ChildProcessWithoutNullStreams;
-      serverProcess = this.createGameProcess(
-        tag.owner, tag.repo,
-        this.getCustomLeanServer(tag.owner, tag.repo)
-      );
-      if (serverProcess == null) {
-        console.error(`[${new Date()}] serverProcess was undefined/null`);
-        return;
-      }
-      this.queue[tagString].push(serverProcess);
-    }
-  }
-
   messageTranslation(
     socketConnection: jsonrpcserver.IConnection,
     serverConnection: jsonrpcserver.IConnection,
-    gameDir: string,
+    game: Game,
     usesCustomLeanServer: boolean
   ) {
+    const gameDir = game.dir
 
     let shift = (line: number, offset: number) => Math.max(0, line + offset)
 
@@ -218,7 +193,7 @@ export class GameManager {
         worldId = path.basename(pathParts.dir)
         levelId = pathParts.name
 
-        replaceUri(message, `file://${gameDir}/Game/Metadata.lean`)
+        replaceUri(message, documentUri(game))
 
         // Read level data from JSON file
         const levelDataPath = path.join(gameDir, '.lake', 'gamedata', `level__${worldId}__${levelId}.json`)
@@ -235,13 +210,15 @@ export class GameManager {
 
         let content = message.params.textDocument.text;
         message.params.textDocument.text =
-          `import ${levelData.module} import GameServer.Runner \nRunner ` +
+          `${levelHeader(levelData.module)}Runner ` +
           `${JSON.stringify(gameData.name)} ${JSON.stringify(worldId)} ${levelId} ` +
           `(difficulty := ${difficulty}) ` +
           `(inventory := [${inventory.map(s => JSON.stringify(s)).join(',')}]) ` +
           `:= by\n${content}\n`
+
+        this.launcher.prepareLater(game, levelData.module)
       } else {
-        replaceUri(message, `file://${gameDir}/Game/Metadata.lean`)
+        replaceUri(message, documentUri(game))
       }
 
       shiftLines(message, +PROOF_START_LINE)

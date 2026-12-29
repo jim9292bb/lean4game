@@ -74,6 +74,9 @@ jobs:
           npm run build
           npm run build:test
 
+      - name: Test the relay
+        run: npm --workspace relay run test
+
       - name: Run Cypress tests (Development mode)
         run: npm run test
 

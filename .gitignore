@@ -2,6 +2,7 @@ node_modules
 client/dist
 relay/dist
 games/
+cache/
 server/.lake
 **/.DS_Store
 logs/
