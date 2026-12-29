@@ -20,9 +20,16 @@
 // comes before its upload deploys nothing (this site's 90 s window on
 // 2026-10-09, the class of QED64's 2026-10-08 outage, its HARDENING #64).
 //
+// So must the site's compressed copies (infra/site-objects.mjs), where the tracked
+// files name them: the parts of an entry's zstd copy (`zstdParts`) and every part of the gzip
+// runtime manifest, which must also describe the release's runtime.
+//
 // It checks only site-owned files. Every Worker of this site, old or new,
-// serves /snapshots/*.snapz from the same key under lean4game/, so the live
-// Worker answers for exactly the bytes the new deploy will read.
+// serves /snapshots/* from the same key under lean4game/, so the live
+// Worker answers for exactly the bytes the new deploy will read (the parts of the
+// gzip runtime are asked for by that name, not their /runtime/ one, which an older
+// Worker maps into the release). The HEADs accept no encoding, so every size is the
+// object's own.
 //
 // It never checks release-mapped paths (/runtime/*, /profiles/<not index.json>)
 // through the origin. The live Worker maps them into ITS release, so a new
@@ -36,7 +43,7 @@
 // change to the record needs the upload's check before the push
 // (wasm/DEPLOY.md, "Deploy, in order").
 //
-// One HEAD per entry (redirects not followed, 20 s each); a 5xx, a network
+// One HEAD per file (redirects not followed, 20 s each); a 5xx, a network
 // error or a timeout is retried after 2 s and again after 4 s (three tries),
 // and is never a pass. It reads no body. A 200 with a Content-Length must carry
 // the index's size (transfer, else bytes). The first refusal stops the check.
@@ -54,12 +61,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, runtimePartObject, snapshotParts } from "../infra/site-objects.mjs";
 
 export const DEFAULT_ORIGIN = "https://lean4game.fawadworkaddress.workers.dev";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const DEFAULT_INDEX = path.join(ROOT, "client", "public", "snapshots", "index.json");
 const RECORD = "wasm/lean4-wasm64-release.json";
 const MANIFEST = "client/public/runtime/runtime-manifest.json";
+const GZIP_MANIFEST = `client/public${RUNTIME_GZIP_MANIFEST}`;
 const PROFILES = "client/public/profiles/index.json";
 export const USAGE = "usage: [LEAN4GAME_DEPLOY_ORIGIN=<url>|none] node scripts/deploy-guard.mjs [--index <file>] [--origin <url>|none]";
 const PREFIX = "deploy-guard: ";
@@ -89,7 +98,8 @@ function readJson(file, what) {
   }
 }
 
-/** The .snapz entries of a snapshot index, `{ name, url, size, runtime }` (size = transfer ?? bytes). Throws a Refusal. */
+/** The .snapz entries of a snapshot index, `{ name, url, size, runtime }` (size = transfer ?? bytes),
+ * with `parts`, `{ url, size }` for each part of its zstd copy (none when the index names none). Throws a Refusal. */
 export function entriesOf(indexFile) {
   const index = readJson(indexFile, "index");
   if (index === null || typeof index !== "object" || index.schema !== INDEX_SCHEMA || !Array.isArray(index.snapshots)) {
@@ -105,8 +115,27 @@ export function entriesOf(indexFile) {
     if (!Number.isSafeInteger(size) || size <= 0) {
       throw new Refusal(`snapshot ${name} (${entry.url}) gives ${show(size)} as its size (transfer ?? bytes), not a positive integer`);
     }
-    return { name, url: entry.url, size, runtime: entry.runtime };
+    let parts;
+    try {
+      parts = snapshotParts(entry).map(({ url, bytes }) => ({ url, size: bytes }));
+    } catch (e) {
+      throw new Refusal(`snapshot ${name} (${entry.url}): its ${e.message}`);
+    }
+    return { name, url: entry.url, size, runtime: entry.runtime, parts };
   });
+}
+
+/** The gzip runtime parts the site must hold, `{ url, size }` with each one's object
+ * path, from the gzip manifest under `root`; none when the tree has no such manifest
+ * (the Worker then serves the release's). Throws a Refusal on one that does not
+ * describe the runtime of the release's manifest. */
+export function gzipPartsOf(root = ROOT) {
+  const file = path.join(root, GZIP_MANIFEST);
+  if (!fs.existsSync(file)) return [];
+  const gzip = readJson(file, "gzip runtime manifest");
+  const fault = gzipManifestFault(readJson(path.join(root, MANIFEST), "runtime manifest"), gzip);
+  if (fault) throw new Refusal(`${GZIP_MANIFEST} does not describe the runtime of ${MANIFEST}: ${fault}. Run scripts/compress-artifacts.mjs and commit what it writes`);
+  return Object.values(gzip.files).flatMap((f) => f.chunks).map((c) => ({ url: runtimePartObject(c.url), size: c.bytes }));
 }
 
 /** The pairing of the files one deploy carries: the record, the runtime manifest,
@@ -121,6 +150,7 @@ export function checkPairing({ index = DEFAULT_INDEX, root = ROOT } = {}) {
     const unpaired = (who, id) => new Refusal(`${who} names runtime ${show(id)}, but ${RECORD} (${record.id}) names ${buildId}: every boot would refuse every game. They belong in one commit (wasm/DEPLOY.md, "The guard")`);
     const manifestId = readJson(path.join(root, MANIFEST), "runtime manifest")?.buildId;
     if (manifestId !== buildId) throw unpaired(MANIFEST, manifestId);
+    gzipPartsOf(root);
     const profilesId = readJson(path.join(root, PROFILES), "profile index")?.runtime?.buildId;
     if (profilesId !== buildId) throw unpaired(PROFILES, profilesId);
     const entries = entriesOf(index);
@@ -143,7 +173,7 @@ async function head(href, fetchImpl, sleep, note) {
   let error = "";
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     try {
-      const res = await fetchImpl(href, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(HEAD_TIMEOUT_MS) });
+      const res = await fetchImpl(href, { method: "HEAD", headers: { "Accept-Encoding": "identity" }, redirect: "manual", signal: AbortSignal.timeout(HEAD_TIMEOUT_MS) });
       try { await res.body?.cancel(); } catch { /* a HEAD has no body to cancel */ }
       if (res.status < 500) {
         const header = res.headers.get("content-length");
@@ -164,10 +194,11 @@ async function head(href, fetchImpl, sleep, note) {
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** HEAD every .snapz of `index` on `origin`, in index order, stopping at the
+/** HEAD every .snapz of `index` on `origin`, in index order, each followed by its
+ * zstd parts when the index names them, then `parts` (gzipPartsOf), stopping at the
  * first refusal. Resolves `{ ok, lines }` (each line starts `deploy-guard: `; a
  * refusal is the last line); never rejects. */
-export async function checkLiveSnapshots({ index = DEFAULT_INDEX, origin = DEFAULT_ORIGIN, fetchImpl = fetch, sleep = defaultSleep } = {}) {
+export async function checkLiveSnapshots({ index = DEFAULT_INDEX, parts = [], origin = DEFAULT_ORIGIN, fetchImpl = fetch, sleep = defaultSleep } = {}) {
   const lines = [];
   const say = (line) => lines.push(PREFIX + line);
   const refuse = (line) => {
@@ -183,18 +214,20 @@ export async function checkLiveSnapshots({ index = DEFAULT_INDEX, origin = DEFAU
     }
     if (base.protocol !== "http:" && base.protocol !== "https:") throw new Refusal(`origin ${show(origin)} is not an http(s) URL`);
     const entries = entriesOf(index);
-    for (const { url, size } of entries) {
+    const files = [...entries.flatMap((e) => [e, ...e.parts]), ...parts];
+    const copies = files.length - entries.length;
+    for (const { url, size } of files) {
       const href = new URL(url, base).href;
       const r = await head(href, fetchImpl, sleep, (line) => say(`retry ${line}`));
       if (r.status === null) return refuse(`${url}: ${href} could not be reached (${r.error}, ${TRIES} tries)`);
       if (r.status === 404) return refuse(`${url}: HTTP 404 from ${href} — upload it first (scripts/upload-artifacts.sh), then re-run the deploy`);
       if (r.status !== 200) return refuse(`${url}: HTTP ${r.status} from ${href} — not a missing upload: look at what the origin answers (curl -I), then re-run the deploy`);
       if (r.length !== null && r.length !== size) {
-        return refuse(`${url}: ${href} answers ${r.length} bytes, the index says ${size} — R2 holds other bytes under this name`);
+        return refuse(`${url}: ${href} answers ${r.length} bytes, the tracked files say ${size} — R2 holds other bytes under this name`);
       }
       say(`live ${url} (${r.length === null ? "no length sent" : `${r.length} bytes`})`);
     }
-    say(`OK ${entries.length} snapshot(s) live on ${base.href}`);
+    say(`OK ${entries.length} snapshot(s)${copies ? ` and ${copies} compressed part(s)` : ""} live on ${base.href}`);
     return { ok: true, lines };
   } catch (e) {
     return refuse(e instanceof Refusal ? e.message : `unexpected error: ${e?.stack ?? e}`);
@@ -237,6 +270,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, io =
   }
   const result = await checkLiveSnapshots({
     index,
+    parts: gzipPartsOf(), // checkPairing has just read it
     origin,
     ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
     ...(io.sleep ? { sleep: io.sleep } : {}),

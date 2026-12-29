@@ -16,7 +16,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_INDEX, DEFAULT_ORIGIN, Refusal, USAGE, checkLiveSnapshots, checkPairing, entriesOf, main } from "./deploy-guard.mjs";
+import { DEFAULT_INDEX, DEFAULT_ORIGIN, Refusal, USAGE, checkLiveSnapshots, checkPairing, entriesOf, gzipPartsOf, main } from "./deploy-guard.mjs";
+import { DECODED_SLICE, RUNTIME_V2, snapshotPart } from "../infra/site-objects.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(root, "scripts/deploy-guard.mjs");
@@ -75,7 +76,11 @@ function indexFile(content) {
 const entry = (name, url, transfer, bytes = transfer * 4) => ({ name, url, digest: `sha256:${"0".repeat(64)}`, bytes, transfer, imports: [], runtime: BUILD_ID });
 const schema = "qed64.snapshot-index/v1";
 const twoEntries = () => indexFile({ schema, snapshots: [entry("nng4", NNG4, 1000), entry("rag", RAG, 5000)] });
-const check = (index, o = origin) => checkLiveSnapshots({ index, origin: o, sleep });
+const check = (index, o = origin, parts = undefined) => checkLiveSnapshots({ index, origin: o, sleep, ...(parts ? { parts } : {}) });
+/** main() asks for the tracked gzip runtime's parts as well: the server holds them. */
+const PARTS = gzipPartsOf();
+const answerParts = () => { for (const p of PARTS) answers.set(p.url, { statuses: [200], length: p.size }); };
+const OK_LINE = (n) => `deploy-guard: OK ${n} snapshot(s) and ${PARTS.length} compressed part(s) live on ${origin}`;
 
 test("every entry 200 with the index's length: ok, one live line each and the OK line, HEADs only", async () => {
   answers.set(NNG4, { statuses: [200], length: 1000 });
@@ -138,7 +143,7 @@ test("a length other than the index's refuses (R2 holds other bytes under the na
   assert.equal(r.ok, false);
   assert.deepEqual(r.lines, [
     `deploy-guard: live ${NNG4} (1000 bytes)`,
-    `deploy-guard: REFUSED: ${RAG}: ${origin}${RAG.slice(1)} answers 4999 bytes, the index says 5000 — R2 holds other bytes under this name`,
+    `deploy-guard: REFUSED: ${RAG}: ${origin}${RAG.slice(1)} answers 4999 bytes, the tracked files say 5000 — R2 holds other bytes under this name`,
   ]);
 });
 
@@ -217,7 +222,7 @@ test("an origin that is not http(s) refuses before any request", async () => {
 });
 
 test("entriesOf: an index's entries or a Refusal; the tracked index names only .snapz directly under /snapshots/", () => {
-  assert.deepEqual(entriesOf(twoEntries()), [{ name: "nng4", url: NNG4, size: 1000, runtime: BUILD_ID }, { name: "rag", url: RAG, size: 5000, runtime: BUILD_ID }]);
+  assert.deepEqual(entriesOf(twoEntries()), [{ name: "nng4", url: NNG4, size: 1000, runtime: BUILD_ID, parts: [] }, { name: "rag", url: RAG, size: 5000, runtime: BUILD_ID, parts: [] }]);
   assert.throws(() => entriesOf(path.join(tmp, "absent.json")), Refusal);
   assert.equal(DEFAULT_INDEX, path.join(root, "client/public/snapshots/index.json"));
   const tracked = entriesOf(DEFAULT_INDEX);
@@ -362,10 +367,11 @@ test("main: --help prints the usage on stdout and exits 0", async () => {
 test("main: --index and --origin (or the variable): 0 when live, 1 refused; the flag wins over the variable, also over none", async () => {
   answers.set(NNG4, { statuses: [200], length: 1000 });
   answers.set(RAG, { statuses: [200], length: 5000 });
+  answerParts();
   const index = twoEntries();
   let t = io();
   assert.equal(await main(["--index", index, `--origin=${origin}`], {}, t.io), 0);
-  assert.equal(t.err.at(-1), `deploy-guard: OK 2 snapshot(s) live on ${origin}`);
+  assert.equal(t.err.at(-1), OK_LINE(2));
   assert.deepEqual(t.out, []);
   t = io();
   assert.equal(await main([`--index=${index}`], { LEAN4GAME_DEPLOY_ORIGIN: origin }, t.io), 0);
@@ -378,6 +384,73 @@ test("main: --index and --origin (or the variable): 0 when live, 1 refused; the 
   assert.match(t.err.at(-1), /^deploy-guard: REFUSED: \/snapshots\/rag\.fedcba9876543210\.snapz: HTTP 404 /);
 });
 
+/* The compressed copies (infra/site-objects.mjs). */
+const HEX = "0123456789abcdef".repeat(4);
+const runtimeOf = (files, extra = {}) => ({ buildId: ID, files, ...extra });
+const RELEASE_WASM = { bytes: DECODED_SLICE + 5, sha256: HEX, chunks: [] };
+const part = (i, bytes, decodedBytes) => ({ url: `/runtime/chunks/lean.wasm.0123456789abcdef0123.gz.part-00${i}`, bytes, sha256: HEX, decodedBytes });
+const GZIP_WASM = { encoding: "gzip", bytes: DECODED_SLICE + 5, sha256: HEX, chunks: [part(0, 300, DECODED_SLICE), part(1, 7, 5)] };
+const compressed = (gzip) => tree({
+  "client/public/runtime/runtime-manifest.json": runtimeOf({ "lean.wasm": RELEASE_WASM }),
+  "client/public/runtime/runtime-manifest.gzip.json": gzip,
+});
+
+test("compressed copies: a gzip manifest of the release's runtime pairs, and its parts are asked for where every Worker serves them", async () => {
+  const t = compressed(runtimeOf({ "lean.wasm": GZIP_WASM }, { schema: RUNTIME_V2 }));
+  assert.equal(checkPairing(t).ok, true);
+  const parts = gzipPartsOf(t.root);
+  assert.deepEqual(parts, [300, 7].map((size, i) => ({ url: `/snapshots/runtime/lean.wasm.0123456789abcdef0123.gz.part-00${i}`, size })));
+  assert.deepEqual(gzipPartsOf(tree().root), [], "a tree without one serves the release's");
+  answers.set(NNG4, { statuses: [200], length: 1000 });
+  const zst = snapshotPart(NNG4, 0);
+  answers.set(zst, { statuses: [200], length: 800 });
+  for (const p of parts) answers.set(p.url, { statuses: [200], length: p.size });
+  const index = indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), zstdParts: [800] }] });
+  const r = await check(index, origin, parts);
+  assert.equal(r.ok, true, r.lines.join("\n"));
+  assert.deepEqual(seen.map((s) => s.path), [NNG4, zst, ...parts.map((p) => p.url)]);
+  assert.equal(r.lines.at(-1), `deploy-guard: OK 1 snapshot(s) and 3 compressed part(s) live on ${origin}`);
+  answers.delete(parts[1].url);
+  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: \/snapshots\/runtime\/lean\.wasm\..*part-001: HTTP 404 .* upload it first/);
+  answers.set(zst, { statuses: [200], length: 801 });
+  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: .*\.zst-000\.snapz: .* answers 801 bytes, the tracked files say 800/);
+});
+
+test("compressed copies: every HEAD accepts no encoding, so its size is the object's own", async () => {
+  const sent = [];
+  await checkLiveSnapshots({ index: twoEntries(), origin, sleep, fetchImpl: async (url, init) => { sent.push(new Headers(init.headers).get("accept-encoding")); return new Response(null); } });
+  assert.deepEqual(sent, ["identity", "identity"]);
+});
+
+test("compressed copies: a gzip manifest that is not of the release's runtime refuses before any HEAD, naming the script", () => {
+  const wasm = (change) => runtimeOf({ "lean.wasm": { ...GZIP_WASM, ...change } }, { schema: RUNTIME_V2 });
+  for (const [gzip, re] of [
+    [wasm({}), null],
+    [{ ...wasm({}), buildId: OTHER }, /describes runtime wasm64-ffffffffffffffff, the release's manifest wasm64-0123456789abcdef/],
+    [{ ...wasm({}), schema: "org.lean-browser64.runtime/v1" }, /its schema is "org\.lean-browser64\.runtime\/v1"/],
+    [runtimeOf({}, { schema: RUNTIME_V2 }), /its files are none, the release's lean\.wasm/],
+    [wasm({ sha256: "f".repeat(64) }), /its lean\.wasm is not the release's/],
+    [wasm({ encoding: "identity" }), /is not in gzip parts/],
+    [wasm({ chunks: [part(0, 300, DECODED_SLICE)] }), /decode to 16777216 bytes, the file is 16777221/],
+    [wasm({ chunks: [part(0, 300, 5), part(1, 7, DECODED_SLICE)] }), /part 0 of its lean\.wasm decodes to 5 bytes/],
+    [wasm({ chunks: [{ ...part(0, 300, DECODED_SLICE), url: "/runtime/chunks/lean.wasm.0123456789abcdef0123.part-000" }, part(1, 7, 5)] }), /part 0 of its lean\.wasm names .* not a \.gz\.part-NNN/],
+    ["{ not json", /gzip runtime manifest .* is not JSON/],
+  ]) {
+    const r = checkPairing(compressed(gzip));
+    assert.equal(r.ok, re === null, r.lines[0]);
+    if (re) assert.match(r.lines[0], re);
+    if (re && typeof gzip !== "string") assert.match(r.lines[0], /Run scripts\/compress-artifacts\.mjs/);
+  }
+});
+
+test("compressed copies: zstdParts that are not this region's sizes refuse", async () => {
+  for (const zstdParts of [[0], [-1], ["800"], [], [400, 400], 800, null]) {
+    const r = await check(indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), zstdParts }] }));
+    assert.match(r.lines.at(-1), /REFUSED: snapshot nng4 .*: its zstdParts is .*, not the sizes of the 1 parts/);
+  }
+  assert.deepEqual(seen, []);
+});
+
 test("the default origin is this site's live one", () => {
   assert.equal(DEFAULT_ORIGIN, "https://lean4game.fawadworkaddress.workers.dev");
 });
@@ -385,6 +458,7 @@ test("the default origin is this site's live one", () => {
 test("as a CLI: the exit code is main's, every line on stderr", async () => {
   answers.set(NNG4, { statuses: [200], length: 1000 });
   answers.set(RAG, { statuses: [200], length: 5000 });
+  answerParts();
   const index = twoEntries();
   const run = (args, env = {}) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SCRIPT, ...args], { env: { PATH: process.env.PATH ?? "", ...env }, stdio: ["ignore", "pipe", "pipe"] });
@@ -401,12 +475,13 @@ test("as a CLI: the exit code is main's, every line on stderr", async () => {
     PAIRED_LINE(2),
     `deploy-guard: live ${NNG4} (1000 bytes)`,
     `deploy-guard: live ${RAG} (5000 bytes)`,
-    `deploy-guard: OK 2 snapshot(s) live on ${origin}`,
+    ...PARTS.map((p) => `deploy-guard: live ${p.url} (${p.size} bytes)`),
+    OK_LINE(2),
   ]);
   answers.set(RAG, { statuses: [200], length: 1 });
   r = await run(["--index", index], { LEAN4GAME_DEPLOY_ORIGIN: origin });
   assert.equal(r.code, 1);
-  assert.match(r.stderr.trimEnd().split("\n").at(-1), /^deploy-guard: REFUSED: .* answers 1 bytes, the index says 5000/);
+  assert.match(r.stderr.trimEnd().split("\n").at(-1), /^deploy-guard: REFUSED: .* answers 1 bytes, the tracked files say 5000/);
   r = await run([], { LEAN4GAME_DEPLOY_ORIGIN: "none" });
   assert.equal(r.code, 0);
   assert.match(r.stderr, /^deploy-guard: paired .*\ndeploy-guard: SKIPPED: /);

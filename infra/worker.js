@@ -42,6 +42,13 @@
  * record and the indexes together, and an upload changes nothing a deployed
  * shell reads. R2 holds only digest-named lean4game/ objects, plus the
  * indexes frozen there for a Worker version from before this change.
+ *
+ * And the compressed copies of the two big downloads (site-objects.mjs says
+ * what they are; wasm/DEPLOY.md "Compressed copies"): the runtime manifest URL
+ * answers with the site's gzip description of the release's runtime, from the
+ * deploy like the indexes; its parts and the parts of a snapshot's zstd copy are
+ * the site's own R2 objects. The release's plain parts and the .snapz files keep
+ * answering as they did, for the tabs and the service workers that know them.
  */
 
 import release from "../wasm/lean4-wasm64-release.json" with { type: "json" };
@@ -53,6 +60,7 @@ import {
   releaseRoutes as edgeReleaseRoutes,
   resolveRange,
 } from "qed64/edge";
+import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, acceptsZstd, isSnapshotPart, runtimePartObject } from "./site-objects.mjs";
 
 // The library's own Range helpers (verbatim lean4game's before it moved to
 // the library), exported for worker.test.mjs.
@@ -95,7 +103,8 @@ const ROUTES = releaseRoutes(release);
  * rules 1-3). For tests and scripts; the worker itself routes inside the
  * library (worker.test.mjs checks the keys it asks R2 for are these, for the
  * committed record and a re-cut `-r<N>` one). A GET or HEAD of a deployed
- * index never gets here (DEPLOYED_INDEXES). */
+ * index never gets here (DEPLOYED_INDEXES), nor does the site's gzip runtime
+ * part under its /runtime/ name (runtimePartObject says where that lives). */
 export function artifactKey(pathname, routes = ROUTES) {
   const rel = safeArtifactKey(pathname);
   if (rel === null) return null;
@@ -148,6 +157,44 @@ export function isImmutable(pathname) {
  * other methods). */
 const DEPLOYED_INDEXES = new Set(["/snapshots/index.json", "/profiles/index.json"]);
 
+const isRead = (request) => request.method === "GET" || request.method === "HEAD";
+
+/** The runtime manifest: this deploy's gzip one, or, in a deploy without one,
+ * the release's (null: the artifact route answers). */
+async function serveRuntimeManifest(request, env, ctx, kit) {
+  const response = await kit.serveAsset(new Request(new URL(RUNTIME_GZIP_MANIFEST, request.url), request));
+  return response.status === 404 ? null : response;
+}
+
+/** An artifact's response as opaque bytes, whatever type its object was uploaded
+ * with: Cloudflare compresses a response of a type it knows, or of none. Errors
+ * keep theirs. `zstd`: the body already is what the header then says. */
+function opaque(response, zstd = false) {
+  const headers = new Headers(response.headers);
+  const init = { status: response.status, headers };
+  if (response.status === 200 || response.status === 206) {
+    headers.set("Content-Type", "application/octet-stream");
+    if (zstd) {
+      headers.set("Content-Encoding", "zstd");
+      init.encodeBody = "manual";
+    }
+  }
+  return new Response(response.body, init);
+}
+
+/** A gzip runtime part, from the site's own object. Never a Content-Encoding: the
+ * page's worker verifies the part as served, then inflates it itself. */
+const serveRuntimePart = async (request, env, ctx, kit) => opaque(await kit.serveArtifact(request, runtimePartObject(new URL(request.url).pathname)));
+
+/** A part of a snapshot's zstd copy, declared as zstd to a client that decodes it.
+ * To any other it is the object's bytes, undeclared: snapshot-parts.worker.js sees
+ * that they are not the region and takes the .snapz. */
+async function serveSnapshotPart(request, env, ctx, kit) {
+  const response = opaque(await kit.serveArtifact(request, new URL(request.url).pathname), acceptsZstd(request));
+  response.headers.append("Vary", "Accept-Encoding");
+  return response;
+}
+
 /** This site's worker for a release record: what the default export is for
  * wasm/lean4-wasm64-release.json, built the same way for another record
  * (worker.test.mjs routes a re-cut `-r<N>` release through it). */
@@ -158,8 +205,20 @@ export function siteWorker(record = release) {
     isImmutable,
     decorate: (headers) => headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY),
     extraRoutes: [{
-      match: (url, request) => DEPLOYED_INDEXES.has(url.pathname) && (request.method === "GET" || request.method === "HEAD"),
+      match: (url, request) => DEPLOYED_INDEXES.has(url.pathname) && isRead(request),
       handle: (request, env, ctx, kit) => kit.serveAsset(request),
+    }, {
+      match: (url, request) => url.pathname === RUNTIME_MANIFEST && isRead(request),
+      handle: serveRuntimeManifest,
+    }, {
+      // rawHeaders: the library's headers are on these already, and rebuilding the response would lose encodeBody
+      match: (url) => runtimePartObject(url.pathname) !== null,
+      rawHeaders: true,
+      handle: serveRuntimePart,
+    }, {
+      match: (url) => isSnapshotPart(url.pathname),
+      rawHeaders: true,
+      handle: serveSnapshotPart,
     }],
   });
 }

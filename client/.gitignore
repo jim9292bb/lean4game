@@ -3,6 +3,7 @@
 # are tracked so any copy can be verified.
 public/runtime/chunks/
 public/profiles/*.part-*
+public/runtime/*.partial
 public/snapshots/*.snapz
 public/snapshots/*.snapz.partial
 # worker scripts are staged from the qed64 package (scripts/stage-workers.sh)

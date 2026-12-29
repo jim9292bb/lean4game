@@ -19,15 +19,19 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then npm run build:client; fi
 # Workers assets cap files at 25 MiB: ship client/dist WITHOUT the artifact
 # directories, in a separate tree so client/dist stays complete for the local
 # server (scripts/serve-dist.mjs). Of those directories the deploy keeps exactly
-# the site's two indexes (infra/worker.js serves them from this deploy).
+# the site's two indexes and its gzip runtime manifest, when it has one
+# (infra/worker.js serves them from this deploy).
 OUT=wasm/out/deploy
 rm -rf "$OUT"; mkdir -p "$OUT"
-rsync -a --delete --exclude '/runtime/' \
+rsync -am --delete \
+  --include '/runtime/' --include '/runtime/runtime-manifest.gzip.json' --exclude '/runtime/*' \
   --include '/profiles/' --include '/profiles/index.json' --exclude '/profiles/*' \
   --include '/snapshots/' --include '/snapshots/index.json' --exclude '/snapshots/*' \
   client/dist/ "$OUT/"
 # Another index than the tracked one would serve another pairing, or none.
-for idx in snapshots/index.json profiles/index.json; do
+TRACKED=(snapshots/index.json profiles/index.json)
+if [ -f client/public/runtime/runtime-manifest.gzip.json ] || [ -f "$OUT/runtime/runtime-manifest.gzip.json" ]; then TRACKED+=(runtime/runtime-manifest.gzip.json); fi
+for idx in "${TRACKED[@]}"; do
   [ -f "$OUT/$idx" ] || { echo "deploy tree incomplete: $idx missing — the build must copy the tracked client/public/$idx" >&2; exit 3; }
   cmp -s "$OUT/$idx" "client/public/$idx" || { echo "deploy tree refused: $idx is not byte-identical to the tracked client/public/$idx (a stale build?)" >&2; exit 3; }
 done
@@ -52,8 +56,8 @@ node -e '
   console.log("sw.js precache: " + l.length + " entries, all present");
 ' "$OUT"
 echo "shell: $(find "$OUT" -type f | wc -l | tr -d ' ') files, $(du -sh "$OUT" | cut -f1)"
-# The record, the runtime manifest and both indexes must pair, and every .snapz
-# the tracked index names must already answer on the live origin, or nothing
+# The record, the runtime manifests and both indexes must pair, and every .snapz
+# and compressed part they name must already answer on the live origin, or nothing
 # deploys (QED64's review R19a; CI deploys through this script too). It only
 # reads, so a --dry-run runs it as well. LEAN4GAME_DEPLOY_ORIGIN overrides the
 # origin (none: no live check, for a first deploy to a new origin).

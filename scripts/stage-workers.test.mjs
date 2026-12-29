@@ -32,17 +32,19 @@ after(() => { if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); });
 const script = (args, env = {}) => spawnSync("bash", ["scripts/stage-workers.sh", ...args], { cwd: root, encoding: "utf8", env: { ...process.env, ...env } });
 
 /** The script on copies with these runtime keys set (undefined: absent). */
-function check({ schema, manifestSchemas, minKernelPatch }, args = ["--check"]) {
+function check({ schema, manifestSchemas, minKernelPatch, gzipSchema }, args = ["--check"]) {
   const rec = structuredClone(RECORD), clo = structuredClone(CLOSURE);
   delete rec.runtime.schema;
   delete clo.runtime.manifestSchemas;
   if (schema !== undefined) rec.runtime.schema = schema;
   if (manifestSchemas !== undefined) clo.runtime.manifestSchemas = manifestSchemas;
   if (minKernelPatch !== undefined) clo.runtime.minKernelPatch = minKernelPatch;
-  const STAGE_WORKERS_RECORD = path.join(tmp, "release.json"), STAGE_WORKERS_CLOSURE = path.join(tmp, "closure.json");
+  const STAGE_WORKERS_RECORD = path.join(tmp, "release.json"), STAGE_WORKERS_CLOSURE = path.join(tmp, "closure.json"), STAGE_WORKERS_GZIP_MANIFEST = path.join(tmp, "gzip.json");
+  fs.rmSync(STAGE_WORKERS_GZIP_MANIFEST, { force: true });
+  if (gzipSchema !== undefined) fs.writeFileSync(STAGE_WORKERS_GZIP_MANIFEST, JSON.stringify({ schema: gzipSchema }));
   fs.writeFileSync(STAGE_WORKERS_RECORD, JSON.stringify(rec));
   fs.writeFileSync(STAGE_WORKERS_CLOSURE, JSON.stringify(clo));
-  return script(args, { STAGE_WORKERS_RECORD, STAGE_WORKERS_CLOSURE });
+  return script(args, { STAGE_WORKERS_RECORD, STAGE_WORKERS_CLOSURE, STAGE_WORKERS_GZIP_MANIFEST });
 }
 
 test("the pin as installed passes --check, floor and schema", () => {
@@ -84,6 +86,17 @@ for (const [name, keys, schema] of [
     assert.match(r.stderr, /closure\.json runtime\.manifestSchemas/);
   });
 }
+
+test("the site's own gzip manifest: its schema must be one the workers read too, and the refusal names the file", () => {
+  const ok = check({ schema: V1, manifestSchemas: [V1, V2], gzipSchema: V2 });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(ok.stdout.includes(`they read runtime schema ${V2} (${path.join(tmp, "gzip.json")})`), ok.stdout);
+  for (const manifestSchemas of [undefined, [V1]]) {
+    const r = check({ schema: V1, manifestSchemas, gzipSchema: V2 });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /^stage-workers: the qed64 workers read runtime manifest schemas .*gzip\.json is "org\.lean-browser64\.runtime\/v2"/);
+  }
+});
 
 test("a build refuses too, before it stages anything", () => {
   const r = check({ schema: V2 }, []);

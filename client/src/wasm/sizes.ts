@@ -12,5 +12,11 @@
 /** Whole decimal megabytes ("154" for 154,373,030 bytes). */
 export const wholeMB = (bytes: number): number => Math.round(bytes / 1e6);
 
+/** What the first play of a snapshot moves on the wire, from its index entry: the
+ * parts of its zstd copy where the site holds one (snapshot-parts.ts; every browser
+ * that has Memory64 decodes zstd), else the .snapz (gzip), else the raw size. */
+export const transferBytes = (entry: { bytes: number; transfer?: number; zstdParts?: readonly number[] }): number =>
+  entry.zstdParts?.reduce((sum, bytes) => sum + bytes, 0) ?? entry.transfer ?? entry.bytes;
+
 /** Decimal gigabytes to one decimal place ("1.4" for 1,420,000,000 bytes). */
 export const tenthsGB = (bytes: number): string => (bytes / 1e9).toFixed(1);

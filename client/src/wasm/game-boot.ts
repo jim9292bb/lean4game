@@ -56,6 +56,8 @@ import { MiB, fallbackSnapshotName, fetchSnapshotIndexOnce, findApiGame, findSna
 import { endDownload, heldButNotRevalidated, notifyCacheChanged, inFlightPrepare, inFlightRegions, prepareRunning, preparesDownloading, prepareStatusesAtom, reportDownload, runWhenOnline, sweepStaleSnapshots, warmDataEarly, warmRuntimeCacheOutcome, type PrepareStatus } from "./game-cache";
 import { embeddedImageUrls, fetchGameDataUrls } from "./game-data-urls";
 import { assertBootParams, bootOverrides } from "./boot-params";
+import { transferBytes } from "./sizes";
+import { startParts } from "./snapshot-parts";
 import { ensureServiceWorkerRegistration, releaseServiceWorkerRegistration, requestShellFill, whenServiceWorkerReady } from "./sw-client";
 
 export interface GameDataBundle {
@@ -124,7 +126,7 @@ export interface BoundEnvironment {
   snapshot: string;
   /** Raw region bytes (what the worker holds). */
   bytes: number;
-  /** Bytes the first play transfers (gzip on the wire; raw if unknown). */
+  /** Bytes the first play transfers (transferBytes: compressed on the wire). */
   transfer: number;
 }
 export const boundEnvironmentAtom = atom<BoundEnvironment | null>(null);
@@ -397,7 +399,7 @@ function noteBootRegion(info?: ProgressInfo): void {
   const streaming = info?.stage === "snapshot" && info.subject === boundEntry.name && (info.step === "download" || info.step === "inflate") && typeof info.loaded === "number";
   if (streaming && !everServed && !prepareRunning(boundEntry.name)) {
     bootRegionReported = true;
-    reportDownload(boundEntry.name, { phase: "running", bytes: info.loaded!, total: info.total || boundEntry.bytes, transfer: boundEntry.transfer ?? boundEntry.bytes });
+    reportDownload(boundEntry.name, { phase: "running", bytes: info.loaded!, total: info.total || boundEntry.bytes, transfer: transferBytes(boundEntry) });
   } else if (bootRegionReported) {
     bootRegionReported = false;
     endDownload(boundEntry.name, "ended");
@@ -1082,7 +1084,7 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
     const { entry, index } = await checkSnapshotPairing(snapshot, ui);
     boundEntry = entry;
     const store = getDefaultStore();
-    store.set(boundEnvironmentAtom, { gameId: boundGameId!, snapshot, bytes: entry.bytes, transfer: entry.transfer ?? entry.bytes });
+    store.set(boundEnvironmentAtom, { gameId: boundGameId!, snapshot, bytes: entry.bytes, transfer: transferBytes(entry) });
     // One sweep per page of the regions no served entry names (a rebake
     // superseded them; the served index is the truth about each name's live
     // key); never a boot blocker. Not under the `?snapshots=<dir>` dev
@@ -1174,8 +1176,11 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
     // initialBytesFor): the game's reads none — its snapshot covers every
     // level header — so every session gets "", not the relay's last text
     // through `lastText`, a member the v1 contract does not name (QD-API-3).
+    // startParts, for every session the relay makes: the region from the site's
+    // zstd parts, which the session's snapshot load joins. It runs beside the
+    // runtime's download and compile, not after them.
     const relay = new LspRelay(
-      (opts) => new ResidentSession({ artifacts, ui, policy, headerText: "", files }, opts ?? {}),
+      (opts) => { startParts(entry); return new ResidentSession({ artifacts, ui, policy, headerText: "", files }, opts ?? {}); },
       { status: (st) => publishRelayStatus(st, ui) },
       networkAwareSettle, // L4: 1.5 s, then held while the network is away
     );

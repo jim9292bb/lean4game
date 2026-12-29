@@ -21,9 +21,10 @@
 // small root files next to sw.js. Fonts, KaTeX, the other locales, the
 // large icons and the tile images stay in the post-activation fill.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RUNTIME_GZIP_MANIFEST } from "../infra/site-objects.mjs";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 // The built tree: client/dist, or the directory given as the one argument
 // (scripts/build-sw.test.mjs builds a small one).
@@ -82,9 +83,12 @@ const critical = files.filter((f) =>
 for (const p of entry) if (!files.some((f) => f.path === p)) throw new Error(`build-sw: index.html references ${p}, which is not in the precache list`);
 if (!critical.some((f) => /^\/assets\/.*\.js$/.test(f.path))) throw new Error("build-sw: no entry script found in index.html");
 // The version hashes CONTENT (a same-size edit to an unhashed shell file
-// must still reach returning users).
+// must still reach returning users). The live Worker answers the runtime
+// manifest's URL with the gzip one when the deploy has it (infra/worker.js), so
+// its bytes count too.
 const h = createHash("sha256");
 for (const f of files) { h.update(f.path); h.update(readFileSync(join(dist, f.path))); }
+if (existsSync(join(dist, RUNTIME_GZIP_MANIFEST))) h.update(readFileSync(join(dist, RUNTIME_GZIP_MANIFEST)));
 const version = h.digest("hex").slice(0, 12);
 const template = readFileSync(join(root, "client/src/sw/sw.template.js"), "utf8");
 const out = template.replace("__VERSION__", version).replace("__PRECACHE__", JSON.stringify(files.map((f) => f.path))).replace("__CRITICAL__", JSON.stringify(critical.map((f) => f.path)));

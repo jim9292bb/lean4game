@@ -854,9 +854,12 @@ print("profiles/index.json written for", rid)
 PY
   # shellcheck disable=SC2086  # SELECTED_NAMES is a word list
   run bundle "$G" -- python3 "$G/scripts/stage-snapshots.py" "$STG/snapshots" $SELECTED_NAMES
+  # The site's compressed copies: gzip runtime parts and zstd snapshots
+  # (infra/site-objects.mjs). Minutes per game; copies that still match are kept.
+  run bundle "$G" -- node "$G/scripts/compress-artifacts.mjs"
   check "served runtime id == $BUILD_ID" bash -c "python3 -c \"import json,sys; sys.exit(0 if json.load(open('$PUB/runtime/runtime-manifest.json'))['buildId']=='$BUILD_ID' else 1)\""
   run bundle "$G" -- npm --workspace client run build
-  note "tracked files to review + commit: client/public/runtime/runtime-manifest.json, profiles/{index,lean-core.manifest}.json, snapshots/index.json, api/games, data/, i18n/, wasm/catalog.json (expectedRaw lines printed by the bake lane)"
+  note "tracked files to review + commit: client/public/runtime/runtime-manifest{,.gzip}.json, profiles/{index,lean-core.manifest}.json, snapshots/index.json, api/games, data/, i18n/, wasm/catalog.json (expectedRaw lines printed by the bake lane)"
   note "then scripts/upload-artifacts.sh, before the push (wasm/DEPLOY.md, \"Deploy, in order\")"
 }
 

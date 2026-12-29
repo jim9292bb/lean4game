@@ -43,14 +43,16 @@
 #    schema of the runtime this site serves (the same record's runtime.schema;
 #    absent means v1) must be listed. Without this an old worker passes
 #    staging, downloads the whole runtime and then fails every boot (QED64's
-#    review, M3: gzip runtime parts are schema v2).
+#    review, M3: gzip runtime parts are schema v2). The same for the site's own
+#    gzip manifest of that runtime, which it serves in the release's place when
+#    the tree has one (infra/site-objects.mjs).
 #
 #   scripts/stage-workers.sh           check, then stage them
 #   scripts/stage-workers.sh --check   check only (the from-source preflight)
 #   scripts/stage-workers.sh --list    print their served paths (relative to the
 #                                      site root) — deploy-app.sh's completeness check
-# STAGE_WORKERS_RECORD and STAGE_WORKERS_CLOSURE replace the record and the
-# closure in the floor and schema checks: scripts/stage-workers.test.mjs points
+# STAGE_WORKERS_RECORD, STAGE_WORKERS_CLOSURE and STAGE_WORKERS_GZIP_MANIFEST
+# replace the record, the closure and the gzip manifest in the floor and schema checks: scripts/stage-workers.test.mjs points
 # them at temp copies. Nothing else sets them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -103,7 +105,7 @@ node -e '
 FLOOR="$(node --input-type=module -e '
   import fs from "node:fs";
   import { comparePatchIds, parsePatchId } from "lean4-wasm64";
-  const [closure, rec] = process.argv.slice(1);
+  const [closure, rec, gzip] = process.argv.slice(1);
   const fail = (why) => { process.stderr.write(`stage-workers: ${why}\n`); process.exit(2); };
   const runtime = JSON.parse(fs.readFileSync(closure, "utf8")).runtime;
   const min = runtime?.minKernelPatch ?? "";
@@ -117,7 +119,12 @@ FLOOR="$(node --input-type=module -e '
   const schema = r.runtime?.schema ?? V1, read = runtime?.manifestSchemas ?? [V1];
   if (!Array.isArray(read) || !read.includes(schema)) fail(`the qed64 workers read runtime manifest schemas ${JSON.stringify(read)} (closure.json runtime.manifestSchemas; an absent key means v1 only), this site serves the runtime of ${r.id}, schema ${JSON.stringify(schema)} (wasm/lean4-wasm64-release.json runtime.schema; absent means v1) — pin a qed64 whose workers read it, or a toolchain release they can read`);
   console.log(`qed64 workers: they read runtime schema ${schema} (${r.id})`);
-' "${STAGE_WORKERS_CLOSURE:-$PKG/embedding/closure.json}" "${STAGE_WORKERS_RECORD:-wasm/lean4-wasm64-release.json}")" || exit 2
+  if (fs.existsSync(gzip)) {
+    const own = JSON.parse(fs.readFileSync(gzip, "utf8")).schema;
+    if (!read.includes(own)) fail(`the qed64 workers read runtime manifest schemas ${JSON.stringify(read)} (closure.json runtime.manifestSchemas; an absent key means v1 only), ${gzip} is ${JSON.stringify(own)} \u2014 pin a qed64 whose workers read it, or remove that file: the site then serves the release\u2019s own manifest`);
+    console.log(`qed64 workers: they read runtime schema ${own} (${gzip})`);
+  }
+' "${STAGE_WORKERS_CLOSURE:-$PKG/embedding/closure.json}" "${STAGE_WORKERS_RECORD:-wasm/lean4-wasm64-release.json}" "${STAGE_WORKERS_GZIP_MANIFEST:-client/public/runtime/runtime-manifest.gzip.json}")" || exit 2
 if [ "${1:-}" = --check ]; then echo "$FLOOR"; exit 0; fi
 PUB=client/public
 # Generated and gitignored: whatever the closure does not name goes (every

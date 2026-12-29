@@ -7,8 +7,8 @@
 # This workflow has no R2 credentials and does not run it, so nothing here checks
 # that R2 holds the record's release. The guard in scripts/deploy-app.sh
 # (scripts/deploy-guard.mjs) refuses the deploy unless the record, the runtime
-# manifest and both indexes pair, and until every .snapz the tracked index names
-# answers on the live origin. The deploy job runs only after the test job has
+# manifest and both indexes pair, and until every .snapz and compressed part the
+# tracked files name answers on the live origin. The deploy job runs only after the test job has
 # passed, and deploys only when the repo has the CLOUDFLARE_API_TOKEN secret
 # (Workers Scripts: Edit — no R2 permission needed) and CLOUDFLARE_ACCOUNT_ID.
 # The test job needs no secrets.

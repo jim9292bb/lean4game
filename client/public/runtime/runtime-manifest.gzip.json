@@ -1,0 +1,77 @@
+{
+  "schema": "org.lean-browser64.runtime/v2",
+  "buildId": "wasm64-24f92aa50d027c97",
+  "leanVersion": "4.36.0",
+  "sourceRevision": "qed64-wasm64@e4ef4939d6 (upstream v4.36.0)",
+  "target": "wasm64-unknown-emscripten",
+  "pointerBits": 64,
+  "memory": {
+    "initialBytes": 134217728,
+    "maximumBytes": 17179869184,
+    "shared": true
+  },
+  "files": {
+    "lean.js": {
+      "encoding": "gzip",
+      "bytes": 117883,
+      "sha256": "cfeb0559458e389632b8909121e4d8abe0444234778f4a0fbdfa35001696e890",
+      "chunks": [
+        {
+          "url": "/runtime/chunks/lean.js.c040934f5845df415b68.gz.part-000",
+          "bytes": 30935,
+          "sha256": "c040934f5845df415b68acddc5bf704e759810a906875a991020309aa00984e2",
+          "decodedBytes": 117883
+        }
+      ]
+    },
+    "lean.wasm": {
+      "encoding": "gzip",
+      "bytes": 109427517,
+      "sha256": "24f92aa50d027c9779f825c71f6ac758ad0fe42116d4ee98917bd2bda9e1a1ac",
+      "chunks": [
+        {
+          "url": "/runtime/chunks/lean.wasm.6a63768c3cfb9f102552.gz.part-000",
+          "bytes": 3017802,
+          "sha256": "6a63768c3cfb9f10255203e2605bfbaf2bcadff92e3648478fd1be7be77e0f61",
+          "decodedBytes": 16777216
+        },
+        {
+          "url": "/runtime/chunks/lean.wasm.756bb45c81b99550d759.gz.part-001",
+          "bytes": 2604350,
+          "sha256": "756bb45c81b99550d759c0157d860bb32cb855304fd2f67e39f5f64c6f2174c6",
+          "decodedBytes": 16777216
+        },
+        {
+          "url": "/runtime/chunks/lean.wasm.bbe8c48bee9f4c5e0712.gz.part-002",
+          "bytes": 2558118,
+          "sha256": "bbe8c48bee9f4c5e0712040a8abd4b1c597b044c14f909cb744eeeb4d0f8dc84",
+          "decodedBytes": 16777216
+        },
+        {
+          "url": "/runtime/chunks/lean.wasm.0c8b8b141637125c3184.gz.part-003",
+          "bytes": 2387459,
+          "sha256": "0c8b8b141637125c3184434805c75a7e0a94226b8171ea2af33e3e78fa579944",
+          "decodedBytes": 16777216
+        },
+        {
+          "url": "/runtime/chunks/lean.wasm.3a9ef9ce8bc617bea541.gz.part-004",
+          "bytes": 2258745,
+          "sha256": "3a9ef9ce8bc617bea54121a97656840eec889c28737799291fced560d908659c",
+          "decodedBytes": 16777216
+        },
+        {
+          "url": "/runtime/chunks/lean.wasm.3cb019dd90cfd0ee3ce6.gz.part-005",
+          "bytes": 2729326,
+          "sha256": "3cb019dd90cfd0ee3ce6570635f675344671d3018fb58552a4ffd302b2c1760d",
+          "decodedBytes": 16777216
+        },
+        {
+          "url": "/runtime/chunks/lean.wasm.df461679e2bdbac10dc7.gz.part-006",
+          "bytes": 1677896,
+          "sha256": "df461679e2bdbac10dc7e13445abc6f9b212189d1715580dc3939abc1e234a4d",
+          "decodedBytes": 8764221
+        }
+      ]
+    }
+  }
+}

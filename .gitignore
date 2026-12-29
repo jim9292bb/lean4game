@@ -19,5 +19,7 @@ games-src/
 # per-runtime copies a tree staged before 2026-11 may still hold (nothing writes
 # or reads them now: wasm/DEPLOY.md), and a ?runtime= dev runtime's own manifest
 client/public/runtime/runtime-manifest.*.json
+# (the site's gzip manifest is tracked: infra/site-objects.mjs)
+!client/public/runtime/runtime-manifest.gzip.json
 client/public/snapshots/index.*.json
 client/public/snapshots/profiles-index.*.json

@@ -22,7 +22,7 @@ import type { RuntimeManifest } from "qed64/embed";
 import type { GameInfo, GameTileWithName } from "../store/api";
 import { offlineCacheReport, runtimeCachePaths, type OfflineCacheReport } from "./game-data-urls";
 import { assertBootParams, bootOverrides, refuseForeignManifestUrls, refusedSnapshotIndex } from "./boot-params";
-import { wholeMB } from "./sizes";
+import { transferBytes, wholeMB } from "./sizes";
 
 export const MiB = 1048576;
 export const GiB = 1073741824;
@@ -187,10 +187,10 @@ export function fetchSnapshotIndexOnce(): Promise<SnapshotIndex | null> {
 export const findSnapshotEntry = (index: SnapshotIndex | null, name: string): SnapshotEntry | undefined =>
   index?.snapshots.find((s) => s.name === name);
 
-/** What the first play of this snapshot transfers (gzip on the wire when
- * the index says so; the raw size otherwise), in whole decimal MB (D8: the
+/** What the first play of this snapshot transfers (transferBytes: compressed on
+ * the wire when the index says so; the raw size otherwise), in whole decimal MB (D8: the
  * tile said "≈269 MB" for RAG's 282.0 MB, MiB labelled MB). */
-export const snapshotTransferMB = (entry: SnapshotEntry): number => wholeMB(entry.transfer ?? entry.bytes);
+export const snapshotTransferMB = (entry: SnapshotEntry): number => wholeMB(transferBytes(entry));
 
 /** ready: plays offline — the region is in OPFS AND the service worker
  * holds the runtime and the game's files (D1); partial: the region is in

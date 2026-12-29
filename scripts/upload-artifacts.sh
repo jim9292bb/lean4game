@@ -1,7 +1,10 @@
 #!/bin/bash
 # Upload this site's own artifacts into R2 under the lean4game/ prefix of the
 # bucket shared with the QED64 editor: the game snapshots, every .snapz under
-# client/public/snapshots, all digest-named. The Lean runtime and the core
+# client/public/snapshots, all digest-named, and the compressed copies
+# scripts/compress-artifacts.mjs made (infra/site-objects.mjs): each snapshot's
+# .zst-NNN.snapz parts beside it, the gzip runtime parts under snapshots/runtime/ (the
+# site's own directory: runtime/ is the release's). The Lean runtime and the core
 # pack are NOT ours: they are the lean4 fork's release
 # (wasm/lean4-wasm64-release.json), uploaded once under
 # lean4-wasm64/<release id>/ by the release owner (the fork's
@@ -92,9 +95,14 @@ COMMON=(--checksum --transfers 4 --s3-chunk-size 64M --s3-upload-concurrency 4 "
 # rclone filter semantics (verified with `rclone copy --dry-run` on 1.75):
 # `--include` implies "exclude everything else", so this sends no index and no
 # copy, whatever the local tree holds (QED64's bake writes index.<buildId>.json
-# beside its index; leftovers of the per-runtime copies stay local).
+# beside its index; leftovers of the per-runtime copies stay local). The gzip
+# parts go first: small, and what every visitor of the next deploy reads.
+if compgen -G "$PUB/runtime/chunks/*.gz.part-*" >/dev/null; then
+  echo "== gzip runtime parts → $SITE/snapshots/runtime"
+  rclone copy "$PUB/runtime/chunks" "$SITE/snapshots/runtime" --include '*.gz.part-*' "${COMMON[@]}"
+fi
 echo "== snapshots ($(du -sh "$PUB/snapshots" | cut -f1), $(find "$PUB/snapshots" -type f -name '*.snapz' | wc -l | tr -d ' ') .snapz) → $SITE/snapshots"
 rclone copy "$PUB/snapshots" "$SITE/snapshots" --include '*.snapz' "${COMMON[@]}"
 echo "upload complete; nothing a deployed shell reads has changed — R2 view:"
 rclone ls "$SITE/snapshots" | sort -k2 || true
-echo "next: the push (or scripts/deploy-app.sh); its guard refuses until every .snapz the tracked index names answers on the live origin"
+echo "next: the push (or scripts/deploy-app.sh); its guard refuses until every .snapz and compressed part the tracked files name answers on the live origin"

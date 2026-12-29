@@ -23,7 +23,7 @@ import { gameTilesAtom } from '../store/tiles-atoms';
 import { fallbackSnapshotName, gameIdOf, tileSnapshotStates, type ApiGame, type TileSnapshotState } from '../wasm/games-api';
 import { bootParams, isSec1Refusal, openWithoutOverrides } from '../wasm/boot-params';
 import { onRemoteCacheChange, prepareGame, prepareStatusesAtom, queryRemoteDownloads, remoteDownloadsAtom, removeDownload, storageSummary } from '../wasm/game-cache';
-import { tenthsGB, wholeMB } from '../wasm/sizes';
+import { tenthsGB, transferBytes, wholeMB } from '../wasm/sizes';
 import { boundEnvironmentAtom } from '../wasm/game-boot';
 import { bootStatusAtom } from '../store/boot-atoms';
 
@@ -66,9 +66,9 @@ function Tile({tileWithName, snapshot, done, opfs, onCacheChanged}: {tileWithNam
   // action is offered while it is bound.
   const inUse = boundEnv?.snapshot === snapshotName
   // Progress in the units the availability row promised (the transfer size:
-  // gzip on the wire); the prefetch worker reports inflated offsets, which
+  // compressed on the wire); the prefetch worker reports inflated offsets, which
   // are scaled here (the bar itself keeps the raw value/max).
-  const transfer = entry ? (entry.transfer ?? entry.bytes) : 0
+  const transfer = entry ? transferBytes(entry) : 0
   const scaled = (bytes: number, total: number, to = transfer) => total > 0 ? Math.min(to, Math.round((bytes / total) * to)) : 0
   // Keyboard focus across the cell's button swaps: Prepare unmounts on
   // click (progress replaces it) and Remove is replaced by a fresh Prepare
@@ -415,7 +415,7 @@ function LandingPage() {
         <p className="wasm-notice">
           <Trans
             i18nKey="Wasm notice.description"
-            defaults="Games run <strong>fully in your browser</strong>: there is no Lean server behind this site. The Lean checker runs in this tab, so nothing you type leaves your computer. The first game downloads the checker once (about 110 MB), and each game's environment is downloaded on first play and kept by your browser (the tiles below say how much); later visits start in seconds."
+            defaults="Games run <strong>fully in your browser</strong>: there is no Lean server behind this site. The Lean checker runs in this tab, so nothing you type leaves your computer. The first game downloads the checker once (about 17 MB), and each game's environment is downloaded on first play and kept by your browser (the tiles below say how much); later visits start in seconds."
           />
         </p>
         {smallDevice &&

@@ -64,6 +64,7 @@ before(async () => {
   fs.mkdirSync(bin, { recursive: true });
   fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
   for (const f of ["deploy-app.sh", "deploy-guard.mjs"]) fs.copyFileSync(path.join(root, "scripts", f), path.join(repo, "scripts", f));
+  write("infra/site-objects.mjs", fs.readFileSync(path.join(root, "infra/site-objects.mjs")));
   write("scripts/stage-workers.sh", '#!/bin/bash\n[ "${1:-}" != --list ] || echo workers/lean.worker.js\n', 0o755);
   write("scripts/games-manifest.mjs", "");
   fs.writeFileSync(path.join(bin, "npx"), '#!/bin/bash\necho "$@" >> "$FAKE_NPX_LOG"\n', { mode: 0o755 });
@@ -178,6 +179,44 @@ test("D2: the deploy tree keeps exactly the two indexes of the artifact director
   assert.ok(fs.existsSync(path.join(repo, "wasm/out/deploy/index.html")), "the shell");
   assert.ok(fs.statSync(path.join(repo, `client/dist/snapshots/${SNAPZ}`)).isFile(), "client/dist stays complete for the local server");
   assert.deepEqual(r.npx, ["wrangler deploy"]);
+});
+
+test("the gzip runtime manifest ships with the indexes when the site has one, alone of runtime/; a build without it or with other bytes refuses", async () => {
+  const HEX = "0123456789abcdef".repeat(4), GZIP = "runtime/runtime-manifest.gzip.json";
+  const manifest = (extra, file) => JSON.stringify({ buildId: BUILD_ID, ...extra, files: { "lean.js": { bytes: 5, sha256: HEX, ...file } } });
+  const gzip = manifest({ schema: "org.lean-browser64.runtime/v2" }, { encoding: "gzip", chunks: [{ url: "/runtime/chunks/lean.js.0123456789abcdef0123.gz.part-000", bytes: 4, sha256: HEX, decodedBytes: 5 }] });
+  const withGzip = () => {
+    layout();
+    for (const base of ["client/public", "client/dist"]) {
+      write(`${base}/runtime/runtime-manifest.json`, manifest({}, { chunks: [] }));
+      write(`${base}/${GZIP}`, gzip);
+    }
+    originRequests.length = 0;
+  };
+  withGzip();
+  const skip = { LEAN4GAME_DEPLOY_ORIGIN: "none" };
+  const ok = await run([], skip);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(treeOf("runtime"), ["runtime-manifest.gzip.json"]);
+  assert.equal(fs.readFileSync(path.join(repo, "wasm/out/deploy", GZIP), "utf8"), gzip);
+  assert.deepEqual(ok.npx, ["wrangler deploy"]);
+  for (const [mutate, message] of [
+    [() => fs.rmSync(path.join(repo, "client/dist", GZIP)), `deploy tree incomplete: ${GZIP} missing`],
+    [() => write(`client/dist/${GZIP}`, "{}"), `deploy tree refused: ${GZIP} is not byte-identical`],
+    [() => fs.rmSync(path.join(repo, "client/public", GZIP)), `deploy tree refused: ${GZIP} is not byte-identical`], // built before it was removed
+  ]) {
+    withGzip();
+    mutate();
+    const r = await run([], skip);
+    assert.equal(r.status, 3, message);
+    assert.ok(r.stderr.includes(message), r.stderr);
+    assert.deepEqual(r.npx, [], message);
+  }
+  withGzip(); // its part is not live: only the .snapz answers
+  const refused = await run();
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /REFUSED: \/snapshots\/runtime\/lean\.js\.0123456789abcdef0123\.gz\.part-000: HTTP 404 from [^\n]* upload it first/);
+  assert.deepEqual(refused.npx, []);
 });
 
 test("D2: a build without an index refuses, exit 3, before the guard and wrangler", async () => {

@@ -20,7 +20,7 @@ const MANIFESTS = ["/runtime/runtime-manifest.json", "/snapshots/index.json", "/
 /** QED64 HARDENING #64's names, which a staged tree may still hold: no shell reads them (review D2). */
 const RETIRED = [`/runtime/runtime-manifest.${BUILD}.json`, `/snapshots/index.${BUILD}.json`, `/snapshots/profiles-index.${BUILD}.json`];
 
-function build({ leftovers = false, indexBytes = "{}" } = {}) {
+function build({ leftovers = false, indexBytes = "{}", gzipManifest } = {}) {
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), "build-sw-test-"));
   const write = (rel, text) => {
     fs.mkdirSync(path.dirname(path.join(dist, rel)), { recursive: true });
@@ -34,6 +34,7 @@ function build({ leftovers = false, indexBytes = "{}" } = {}) {
   write("snapshots/nng4.0123456789abcdef.snapz", "x");
   write("profiles/index.json", "{}");
   write("profiles/lean-core.manifest.json", "{}");
+  if (gzipManifest) write("runtime/runtime-manifest.gzip.json", gzipManifest);
   if (leftovers) for (const p of RETIRED) write(p.slice(1), "{}");
   const r = spawnSync(process.execPath, [path.join(root, "scripts/build-sw.mjs"), dist], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
@@ -67,4 +68,11 @@ test("D2: no per-build name is precached, whatever a staged tree holds", () => {
 
 test("D2: the deployed index counts in the version, so a same-runtime rebake reaches returning users", () => {
   assert.notEqual(build({ indexBytes: "{}" }).version, build({ indexBytes: '{"snapshots":[]}' }).version);
+});
+
+test("the gzip runtime manifest is not precached under its own name (the Worker answers the manifest's URL with it), and its bytes make a new version", () => {
+  const plain = build(), one = build({ gzipManifest: '{"a":1}' }), other = build({ gzipManifest: '{"a":2}' });
+  assert.deepEqual(one.precache, plain.precache);
+  assert.deepEqual(one.critical, plain.critical);
+  assert.equal(new Set([plain.version, one.version, other.version]).size, 3);
 });

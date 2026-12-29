@@ -7,7 +7,8 @@ Copies the named snapshots' .snapz files (default: every entry in the staging
 index) into client/public/snapshots, replaces their entries in the public
 index.json (entries for other names are kept), and removes the superseded
 .snapz files. The client resolves snapshots by name → digest-named URL, so a
-rebuild/restage of client/dist is needed afterwards.
+rebuild/restage of client/dist is needed afterwards. A staged entry starts without
+a zstd copy: run scripts/compress-artifacts.mjs next.
 
 The index.json it writes is the one the deploy serves (scripts/deploy-app.sh
 ships it; wasm/DEPLOY.md). A bake also writes index.<buildId>.json beside its
@@ -46,9 +47,12 @@ for e in entries:
         shutil.copy2(src, dst)
     for o in old:
         oldfile = pub / Path(o["url"]).name
-        if oldfile.exists() and oldfile != dst:
-            print(f"remove superseded {oldfile.name}")
-            oldfile.unlink()
+        if oldfile != dst:
+            # with the parts of its zstd copy (scripts/compress-artifacts.mjs)
+            for f in (oldfile, *sorted(pub.glob(oldfile.name.removesuffix(".snapz") + ".zst-*.snapz"))):
+                if f.exists():
+                    print(f"remove superseded {f.name}")
+                    f.unlink()
     # Pairing fact: every entry records the runtime build id that baked it (the
     # worker refuses a mismatched snapshot instead of trapping). Older bakes
     # omit it; stamp from the served runtime manifest, which is the same build.

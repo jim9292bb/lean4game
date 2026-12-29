@@ -1074,6 +1074,11 @@ The shell alone — what CI builds and deploys, the artifacts living in R2 —
 is `npm ci`, `scripts/stage-workers.sh`, `npm --workspace client run build`:
 nothing outside this repository and its lockfile.
 
+That tree plays from the files as published. The live site also has smaller copies of
+them (`wasm/DEPLOY.md`, "Compressed copies"), which a clone does not fetch:
+`node scripts/compress-artifacts.mjs` makes them from the fetched files, and
+`serve-dist.mjs` then serves them the way the Worker does.
+
 `scripts/fetch-artifacts.mjs` reads the tracked
 `client/public/runtime/runtime-manifest.json` and
 `client/public/snapshots/index.json` and GETs each chunk and `.snapz` they name

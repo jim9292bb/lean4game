@@ -16,6 +16,8 @@ import { atom, getDefaultStore } from "jotai";
 import { PREFETCH_SILENCE_MS, SNAPSHOT_CACHE_DIR, isCacheKeyOf, prefetchRaw, removeRawRegion, runtimeUrls, snapshotCacheKey, type PrefetchRawResult, type SnapshotEntry, type SnapshotIndex } from "qed64/embed";
 import type { RuntimeManifest } from "qed64/embed";
 import { resolveRuntimeManifest } from "./games-api";
+import { transferBytes } from "./sizes";
+import { partsWorkerUrl } from "./snapshot-parts";
 import { LINK_RETRY_MS, ensureServiceWorkerRegistration, ownServiceWorkerRegistration, pendingServiceWorkerRegistration, retryAfterLinkFailure, type RoundStep } from "./sw-client";
 import { cachedLevelImageUrls, fetchGameDataUrls } from "./game-data-urls";
 import { isSameOrigin } from "./boot-params";
@@ -882,7 +884,7 @@ export function prepareGame(entry: SnapshotEntry, opts: { sessionBound?: boolean
   let status: PrepareStatus = { phase: "running", bytes: 0, total: entry.bytes, memoryNote };
   // D2: every state change is this tab's word to the others (the heartbeat
   // sends the latest once a second).
-  const transfer = entry.transfer ?? entry.bytes;
+  const transfer = transferBytes(entry);
   const show = (st: PrepareStatus) => {
     publish(entry.name, st);
     if (st.phase === "running" || st.phase === "warming") reportDownload(entry.name, { phase: st.phase, bytes: st.bytes, total: st.total, transfer });
@@ -928,6 +930,7 @@ export function prepareGame(entry: SnapshotEntry, opts: { sessionBound?: boolean
     // a "running" Prepare with no bytes of its own for up to 3 min and
     // then say `busy` anyway.
     const r = await prefetchRaw(entry, {
+      workerUrl: partsWorkerUrl(entry),
       onProgress: ({ loaded, total }) => {
         status = { ...status, bytes: loaded, total };
         show(status);
