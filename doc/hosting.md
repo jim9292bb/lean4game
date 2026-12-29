@@ -128,3 +128,9 @@ Having done that you should now be able to access your hosted Lean4Game instance
 ## Loading Times
 
 Loading a game with Mathlib takes several seconds. If you have enough RAM, you can keep some Lean servers ready for the games which are played the most, see [Preloading of Lean servers](preloading.md).
+
+New players also have to download the editor, which has about 14 MB. `npm run build` creates compressed versions of these files (4 MB), and the relay sends them to browsers which support it. Note that browsers only accept the better compression Brotli via https. You don't need to configure compression in nginx. To check that it works, look for `content-encoding: br` in the output of
+
+```shell
+curl -sI -H 'Accept-Encoding: gzip, br' https://<your-domain>/
+```

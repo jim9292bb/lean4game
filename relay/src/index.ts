@@ -7,6 +7,7 @@ import { importTrigger, importStatus } from './import.js'
 import process from 'process';
 import { spawn } from 'child_process'
 import { GameManager } from './serverProcess.js';
+import { serveClient } from './staticFiles.js';
 import { GameSessionsObserver } from './websocket.js';
 import { WebSocketServer } from 'ws';
 // import fs from 'fs'
@@ -27,7 +28,7 @@ router.get('/import/status/:owner/:repo', importStatus)
 router.get('/import/trigger/:owner/:repo', importTrigger)
 
 const server = app
-  .use(express.static(clientDistPath)) // TODO: add a dist folder from inside the game
+  .use(serveClient(clientDistPath)) // TODO: add a dist folder from inside the game
   .use('/i18n/g/:owner/:repo/:lang', (req, res, next) => {
     const owner = req.params.owner;
     const repo = req.params.repo

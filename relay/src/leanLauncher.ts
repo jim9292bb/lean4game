@@ -2,6 +2,7 @@ import { ChildProcess } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { levelModules } from './gameData.js';
 import { Game, connectToServer, readOnlyDir, sandboxScripts, spawnCommand, usesBwrap } from './sandbox.js';
 
 /*
@@ -13,7 +14,8 @@ Mathlib, this takes longer than loading the modules. The result only depends on 
 we ask Lake once and remember the answers in `cache/`:
 
 - how `lake serve` starts Lean, i.e. the arguments and the environment
-- the answer of `lake setup-file` for each level, once the level has been played
+- the answer of `lake setup-file` for each level, once the level has been played. For the games in the
+  pool (see `warmPool.ts`), this is done for all levels in advance.
 
 As long as something is missing, Lake is used as usual. So is it by games which use a custom Lean
 server, and during development, where the game may change at any time.
@@ -90,6 +92,8 @@ export class LeanLauncher {
   /** What we know about each game, for its current build */
   private commands = new Map<string, { build: string, lean: LeanCommand }>();
   private retryAt = new Map<string, number>();
+  /** The calls of `prepareAll`, for each build of a game */
+  private preparingAll = new Map<string, Promise<void>>();
   /** Lake is only asked one question at a time */
   private jobs: Promise<void> = Promise.resolve();
 
@@ -156,6 +160,8 @@ export class LeanLauncher {
       ...(record ? { LEAN4GAME_RECORD: '1' } : {}),
     };
     return spawnCommand(game, [
+      // Players have priority
+      ...(record ? ['nice', '-n', '10'] : []),
       'env',
       ...lean.unset.reduce((args: string[], name) => [...args, '-u', name], []),
       ...Object.keys(env).map(name => `${name}=${env[name]}`),
@@ -203,6 +209,23 @@ export class LeanLauncher {
     setTimeout(() => this.prepare(game, module), this.delayMs).unref();
   }
 
+  /** Prepare all levels. This is only done once for each build of the game. */
+  prepareAll(game: Game): Promise<void> {
+    if (!this.enabled) return Promise.resolve();
+    const build = this.build(game);
+    const id = `${game.tag} ${build}`;
+    if (!this.preparingAll.has(id)) this.preparingAll.set(id, this.prepareLevels(game, build));
+    return this.preparingAll.get(id)!;
+  }
+
+  private async prepareLevels(game: Game, build: string) {
+    for (const module of levelModules(game.dir)) {
+      if (this.build(game) !== build) return;
+      // Wait for each of them, so that the level of a player doesn't have to queue behind all others
+      if (!this.isPrepared(game, module)) await this.prepare(game, module);
+    }
+  }
+
   private async prepareNow(game: Game, module: string) {
     const started = Date.now();
     const build = this.build(game);
@@ -235,7 +258,7 @@ export class LeanLauncher {
   }
 
   private capture(game: Game): Promise<string> {
-    const process = spawnCommand(game, ['bash', path.posix.join(sandboxScripts, 'capture_server.sh')]);
+    const process = spawnCommand(game, ['nice', '-n', '10', 'bash', path.posix.join(sandboxScripts, 'capture_server.sh')]);
     return withProcess(process, 'lake serve', (resolve, reject) => {
       const chunks: Buffer[] = [];
       let size = 0;

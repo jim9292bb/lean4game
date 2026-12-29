@@ -15,8 +15,9 @@ delete process.env.ALWAYS_USE_LAKE;
 const { GameManager } = await import('../dist/src/serverProcess.js');
 const { GameSessionsObserver } = await import('../dist/src/websocket.js');
 const { LeanLauncher, parseCapture } = await import('../dist/src/leanLauncher.js');
+const { firstLevelModule, levelModules } = await import('../dist/src/gameData.js');
 const { connectToServer } = await import('../dist/src/sandbox.js');
-const { WarmPool, clientKey, createPooledConnection, firstLevelModule, parsePoolSizes } = await import('../dist/src/warmPool.js');
+const { WarmPool, clientKey, createPooledConnection, parsePoolSizes } = await import('../dist/src/warmPool.js');
 
 const INITIALIZE = {
   processId: null, capabilities: { textDocument: {} }, rootUri: 'file:///First', trace: 'off',
@@ -88,13 +89,16 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
   before(() => { for (const name of ['log', 'info', 'debug']) console[name] = () => { }; });
   after(() => { process.env.PATH = originalPath; });
 
-  /** @param {number} size of the pool */
-  async function startRelay(size) {
+  /**
+   * @param {number} size of the pool
+   * @param defaultParams how the pool initializes servers before there has been a client
+   */
+  async function startRelay(size, defaultParams = undefined) {
     manager = new GameManager(workspace.relayDir);
     // without delays, the tests call `maintain` and `prepare` themselves
     manager.launcher = new LeanLauncher(path.join(workspace.root, 'cache'), true, 3_600_000);
     manager.pool = new WarmPool(new Map([['g/acme/game', size]]), manager.launcher,
-      () => manager.getGame('acme', 'game'), game => manager.createGameProcess(game), 3_600_000);
+      () => manager.getGame('acme', 'game'), game => manager.createGameProcess(game), defaultParams, 3_600_000);
     server = http.createServer();
     const wss = new WebSocketServer({ server });
     const observer = new GameSessionsObserver(manager, wss);
@@ -151,6 +155,12 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
 
   const game = () => manager.getGame('acme', 'game');
 
+  /** Waits until the pool is full and all levels are prepared */
+  async function fillPool() {
+    await manager.pool.maintain();
+    await manager.launcher.prepareAll(game());
+  }
+
   test('are started by Lake until we know how to do it', async () => {
     await startRelay(0);
     const viaLake = await play('First', 1);
@@ -192,7 +202,7 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
   test('are started by Lake again if the game has been updated', async () => {
     await startRelay(1);
     await play('First', 1);
-    await manager.pool.maintain();
+    await fillPool();
     const oldBuild = manager.launcher.build(game());
     workspace.build('updated');
     workspace.clearCalls();
@@ -201,7 +211,7 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
     assert.equal(workspace.calls('lake serve').length, 1);
     assert.match(JSON.parse(document.answer).build, /updated/);
 
-    await manager.pool.maintain();
+    await fillPool();
     workspace.clearCalls();
     const next = await play('First', 1);
     assert.equal(workspace.calls('lake serve').length, 0);
@@ -244,7 +254,7 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
     const cold = await play('First', 1);
     assert.equal(cold.document.text,
       'import Game.First.L1 import GameServer.Runner \nRunner "Fake" "First" 1 (difficulty := 2) (inventory := ["rfl"]) := by\nrfl\n');
-    await manager.pool.maintain();
+    await fillPool();
     workspace.clearCalls();
 
     const warm = await play('First', 1);
@@ -262,7 +272,7 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
   test('from the pool are used once, and stop when the player leaves', async () => {
     await startRelay(2);
     await play('First', 1);
-    await manager.pool.maintain();
+    await fillPool();
     workspace.clearCalls();
     const players = [await play('First', 1), await play('First', 1), await play('First', 1)];
     const servers = new Set(workspace.calls('message').map(m => m.pid));
@@ -278,7 +288,7 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
   test('from the pool are kept for the first level', async () => {
     await startRelay(1);
     const cold = await play('Second', 1);
-    await manager.pool.maintain();
+    await fillPool();
     const [server] = manager.pool.servers.get('g/acme/game');
     workspace.clearCalls();
     const other = await play('Second', 1);
@@ -304,12 +314,12 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
   test('from the pool are only given to clients with the same capabilities', async () => {
     await startRelay(1);
     await play('First', 1);
-    await manager.pool.maintain();
+    await fillPool();
     workspace.clearCalls();
     const params = { ...INITIALIZE, capabilities: { other: true } };
     await play('First', 1, { params });
     assert.equal(workspace.calls('lean').length, 1);
-    await manager.pool.maintain();
+    await fillPool();
     workspace.clearCalls();
     await play('First', 1, { params });
     assert.equal(workspace.calls('lean').length, 0);
@@ -318,7 +328,7 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
   test('from the pool are not given to clients whose parameters are too large to be stored', async () => {
     await startRelay(1);
     await play('First', 1);
-    await manager.pool.maintain();
+    await fillPool();
     workspace.clearCalls();
     await play('First', 1, { params: { ...INITIALIZE, capabilities: { large: 'x'.repeat(200_000) } } });
     assert.equal(workspace.calls('lean').length, 1);
@@ -332,18 +342,22 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
     const filled = manager.pool.maintain();
     await until(() => workspace.calls('lake serve').length === 2, 'the relay asks Lake');
     fs.writeFileSync(path.join(workspace.gameDir, '.lake', 'gamedata', 'level__First__1.json'), '{"module": "Game.New.L1"}');
-    workspace.build('updated');
+    workspace.build('updated', 'Renamed');
     await filled;
     const [server] = manager.pool.servers.get('g/acme/game');
     assert.match(server.header, /Game\.New\.L1/);
+    const { document } = await play('First', 1);
+    assert.deepEqual(manager.pool.servers.get('g/acme/game'), []);
+    assert.equal(document.gameName, 'Renamed');
+    assert.match(document.text, /Runner "Renamed"/);
   });
 
   test('are ready after a restart of the relay, before the first player arrives', async () => {
     await startRelay(1);
     await play('First', 1);
-    await manager.pool.maintain();
+    await fillPool();
     await startRelayAgain();
-    await manager.pool.maintain();
+    await fillPool();
     workspace.clearCalls();
     await play('First', 1);
     assert.equal(workspace.calls('lean').length, 0);
@@ -353,8 +367,9 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
     await startRelay(1);
     await play('First', 1);
     workspace.clearCalls();
-    await manager.pool.maintain();
-    const pid = workspace.calls('lean').at(-1).pid;
+    await fillPool();
+    // Only the servers in the pool get this message
+    const { pid } = workspace.calls('message').findLast(m => m.method === 'textDocument/waitForDiagnostics');
     process.kill(pid, 'SIGKILL');
     await until(() => !isAlive(pid), 'the server has stopped');
     await until(() => manager.pool.servers.get('g/acme/game')[0].exited, 'the pool has noticed');
@@ -368,16 +383,16 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
     await startRelay(1);
     await play('Second', 1);
     workspace.clearCalls();
-    await manager.pool.maintain();
+    await fillPool();
     assert.equal(manager.pool.servers.get('g/acme/game').length, 0);
     assert.ok(errors.mock.calls.some(call => /Preloading g\/acme\/game failed/.test(call.arguments[0])));
     const attempts = workspace.calls('lean').length;
-    await manager.pool.maintain();
+    await fillPool();
     assert.equal(workspace.calls('lean').length, attempts, 'does not try again immediately');
 
     fs.writeFileSync(path.join(workspace.gameDir, '.lake', 'gamedata', 'level__First__1.json'), '{"module": "Game.First.L1"}');
     workspace.build('repaired');
-    await manager.pool.maintain();
+    await fillPool();
     assert.equal(manager.pool.servers.get('g/acme/game').length, 1);
   });
 
@@ -386,7 +401,7 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
     await play('First', 1);
     // Without the pool, the relay has to start servers. Unhandled errors make the test fail.
     for (const maintain of [false, true]) {
-      if (maintain) await manager.pool.maintain();
+      if (maintain) await fillPool();
       const leave = async delay => {
         const ws = new WebSocket(`ws://127.0.0.1:${port}/websocket/g/acme/game`);
         await new Promise(resolve => ws.on('open', resolve));
@@ -411,6 +426,63 @@ describe('Lean servers', { skip: process.platform !== 'linux' && 'only used on L
     const ws = new WebSocket(`ws://127.0.0.1:${port}/websocket/g/acme/missing`);
     await new Promise(resolve => ws.on('close', resolve));
     await play('First', 1);
+  });
+
+  test('are ready for the very first player', async () => {
+    await startRelay(1, { ...INITIALIZE, rootUri: undefined });
+    await fillPool();
+    workspace.clearCalls();
+    const warm = await play('First', 1);
+    assert.equal(workspace.calls('lean').length, 0);
+    assert.ok(!fs.existsSync(path.join(manager.launcher.gameCacheDir(game()), 'client.json')));
+    assert.equal(warm.document.gameName, 'Fake');
+    // The second player gets a new server, as the pool is empty
+    const cold = await play('First', 1);
+    assert.equal(workspace.calls('lean').length, 1);
+    assert.deepEqual(warm.messages, cold.messages);
+  });
+
+  test('from the pool adapt to a client which differs from the default', async () => {
+    await startRelay(1, { ...INITIALIZE, capabilities: { old: true } });
+    await fillPool();
+    workspace.clearCalls();
+    await play('First', 1);
+    assert.equal(workspace.calls('lean').length, 1);
+    await startRelayAgain();
+    await fillPool();
+    workspace.clearCalls();
+    await play('First', 1);
+    assert.equal(workspace.calls('lean').length, 0);
+  });
+
+  test('do not need Lake for any level of a game in the pool', async () => {
+    for (const size of [1, 0]) {
+      await startRelay(size, INITIALIZE);
+      workspace.build(`for a pool of ${size}`);
+      await manager.pool.maintain();
+      assert.equal(manager.pool.servers.get('g/acme/game').length, size);
+      const modules = levelModules(workspace.gameDir);
+      assert.deepEqual(modules.sort(), ['Game.First.L1', 'Game.First.L2', 'Game.Second.L1']);
+      await until(() => modules.every(module => manager.launcher.isPrepared(game(), module)), 'all levels are prepared');
+      workspace.clearCalls();
+      await play('Second', 1);
+      await fillPool();
+      assert.deepEqual(workspace.calls().filter(entry => entry.call.startsWith('lake')), []);
+      if (size > 0) await stopRelay();
+    }
+  });
+
+  test('of players have priority over preparing other levels', async () => {
+    await startRelay(1, INITIALIZE);
+    const prepared = [];
+    const { prepareNow } = manager.launcher;
+    manager.launcher.prepareNow = function (game, module) { prepared.push(module); return prepareNow.call(this, game, module); };
+    const all = manager.launcher.prepareAll(game());
+    const last = levelModules(workspace.gameDir).at(-1);
+    await manager.launcher.prepare(game(), last);
+    assert.equal(prepared.indexOf(last), 1, 'only the level which was already in progress comes first');
+    await all;
+    assert.equal(prepared.length, 3);
   });
 
   test('first level', () => {

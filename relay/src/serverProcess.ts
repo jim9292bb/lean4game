@@ -3,6 +3,8 @@ import { IncomingMessage } from 'http';
 import * as jsonrpcserver from 'vscode-ws-jsonrpc/server';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
+import { withGameName } from './gameData.js';
 import { LeanLauncher, documentUri, levelHeader } from './leanLauncher.js';
 import { Game, connectToServer, spawnCustomServer, spawnLakeServe } from './sandbox.js';
 import { WarmPool, createPooledConnection, parsePoolSizes } from './warmPool.js';
@@ -26,6 +28,9 @@ const isDevelopment = environment === 'development';
  * Overwritten by the environment variable `WARM_POOL`.
  */
 const DEFAULT_POOL = "zrtmrh/linearalgebragame=2"
+
+/** see `doc/preloading.md` on how to update it */
+const DEFAULT_CLIENT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', 'defaultClient.json')
 
 export class GameManager {
   urlRegEx: RegExp
@@ -51,6 +56,7 @@ export class GameManager {
         return available && !this.getCustomLeanServer(owner, repo) ? this.getGame(owner, repo) : undefined
       },
       game => this.createGameProcess(game),
+      JSON.parse(fs.readFileSync(DEFAULT_CLIENT, 'utf8')),
     )
     this.pool.start()
   }
@@ -177,8 +183,7 @@ export class GameManager {
       if (message.method === "initialize") {
         difficulty = message.params.initializationOptions.difficulty
         inventory = message.params.initializationOptions.inventory
-        // We abuse the rootUri field to pass the game name to the server
-        message.params.rootUri = gameData.name
+        message.params = withGameName(gameDir, message.params)
       }
 
       if (message.method === "textDocument/semanticTokens/full") {

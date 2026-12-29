@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { IConnection } from 'vscode-ws-jsonrpc/server';
+import { firstLevelModule, withGameName } from './gameData.js';
 import { LeanLauncher, documentUri, levelHeader } from './leanLauncher.js';
 import { Game, connectToServer } from './sandbox.js';
 
@@ -16,7 +17,8 @@ and the player's messages are passed on to it, so Lean processes the same docume
 which has been started for the player.
 
 The answer of a server to `initialize` depends on the client. Therefore the pool starts servers with
-the parameters of the last client, and only hands them out to clients which send the same ones.
+the parameters of the last client, and only hands them out to clients which send the same ones. Before
+the first client, it uses those in `relay/defaultClient.json`.
 */
 
 const MAINTAIN_MS = 60_000;
@@ -46,27 +48,13 @@ export function parsePoolSizes(value: string): Map<string, number> {
 }
 
 /**
- * The part of the `initialize` parameters which matters to Lean. In particular, it ignores the
- * workspace, which is the world the player has opened first. The relay itself processes
- * `difficulty` and `inventory`.
+ * The part of the `initialize` parameters in which clients of the same game can differ for Lean. In
+ * particular, it ignores the workspace, which is the world the player has opened first. The relay
+ * itself processes `difficulty` and `inventory`.
  */
 export function clientKey(params: any): string {
   const { difficulty, inventory, ...options } = params?.initializationOptions ?? {};
   return JSON.stringify([params?.capabilities, params?.trace, options]);
-}
-
-/** The first level of a world without prerequisites, which new players open first */
-export function firstLevelModule(gameDir: string): string | undefined {
-  const dataDir = path.join(gameDir, '.lake', 'gamedata');
-  const { worlds } = JSON.parse(fs.readFileSync(path.join(dataDir, 'game.json'), 'utf8'));
-  const dependent = new Set((worlds?.edges ?? []).map((edge: string[]) => edge[1]));
-  for (const world of Object.keys(worlds?.nodes ?? {})) {
-    const file = path.join(dataDir, `level__${world}__1.json`);
-    if (!dependent.has(world) && fs.existsSync(file)) {
-      return JSON.parse(fs.readFileSync(file, 'utf8')).module;
-    }
-  }
-  return undefined;
 }
 
 /** A Lean server which has opened a document with the imports of `module` */
@@ -164,6 +152,8 @@ export class WarmPool {
     /** `undefined` if the game is not available (yet) */
     private findGame: (tag: string) => Game | undefined,
     private spawn: (game: Game) => ChildProcess,
+    /** the `initialize` parameters to use until there has been a client */
+    private defaultParams?: any,
     private refillDelayMs = REFILL_DELAY_MS,
   ) { }
 
@@ -220,7 +210,11 @@ export class WarmPool {
       for (const tag of Array.from(this.sizes.keys())) {
         try {
           const game = this.findGame(tag);
-          if (game) await this.fill(game);
+          if (!game) continue;
+          await this.fill(game);
+          this.launcher.prepareAll(game).catch(e => {
+            console.error(`[${new Date()}] Could not prepare the levels of ${tag}: ${e}`);
+          });
         } catch (e) {
           console.error(`[${new Date()}] Could not fill the pool for ${tag}: ${e}`);
         }
@@ -241,7 +235,7 @@ export class WarmPool {
     const module = firstLevelModule(game.dir);
     if (!module) return;
 
-    await this.launcher.prepare(game, module);
+    if (!this.launcher.isPrepared(game, module)) await this.launcher.prepare(game, module);
     // one after the other, to leave CPU time to the players
     while (missing() && os.freemem() / os.totalmem() > MIN_FREE_MEMORY) {
       if (this.launcher.build(game) !== build) {
@@ -249,7 +243,8 @@ export class WarmPool {
         this.maintainAgain = true;
         return;
       }
-      const server = new WarmServer(this.spawn(game), game, build, module, this.clientParams(game));
+      const params = withGameName(game.dir, this.clientParams(game));
+      const server = new WarmServer(this.spawn(game), game, build, module, params);
       servers.push(server);
       if (!await server.loaded && this.remove(game, server)) {
         server.dispose();
@@ -281,11 +276,11 @@ export class WarmPool {
   /** The `initialize` parameters of the last client, also if this was before a restart */
   private clientParams(game: Game): any {
     if (!this.params.has(game.tag)) {
-      let params: any = undefined;
+      let params = this.defaultParams;
       try {
         params = JSON.parse(fs.readFileSync(this.clientFile(game), 'utf8'));
       } catch {
-        // There hasn't been a client yet. We get the parameters from the next one.
+        // There hasn't been a client with other parameters yet
       }
       this.params.set(game.tag, params);
     }
@@ -299,6 +294,7 @@ export class WarmPool {
     this.params.set(game.tag, JSON.parse(text));
     fs.mkdirSync(path.dirname(this.clientFile(game)), { recursive: true });
     fs.writeFileSync(this.clientFile(game), text);
+    console.log(`[${new Date()}] The pool uses the parameters of a new client, see ${this.clientFile(game)}`);
   }
 }
 

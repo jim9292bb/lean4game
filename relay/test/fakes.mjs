@@ -31,8 +31,10 @@ if (args[0] === 'serve') {
 `;
 
 const lean = `
-log({ call: 'lean', args, env: process.env });
-let buffer = Buffer.alloc(0), text = '', open = false, flags = [], header, answer;
+// Not everything, as this might end up in public logs
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(LEAN|LAKE|FAKE|PATH$)/.test(name)));
+log({ call: 'lean', args, env });
+let buffer = Buffer.alloc(0), text = '', open = false, flags = [], header, answer, gameName;
 const send = message => {
   const json = JSON.stringify({ jsonrpc: '2.0', ...message });
   process.stdout.write('Content-Length: ' + Buffer.byteLength(json) + '\\r\\n\\r\\n' + json);
@@ -49,14 +51,14 @@ const check = (uri, version) => {
   }
   const diagnostics = answer === undefined
     ? [{ severity: 1, message: 'unknown module', range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }]
-    : text.trim() === header.trim() ? [] : [{ severity: 3, message: JSON.stringify({ text, answer }), range: { start: { line: 2, character: 0 }, end: { line: 2, character: 1 } } }];
+    : text.trim() === header.trim() ? [] : [{ severity: 3, message: JSON.stringify({ text, answer, gameName }), range: { start: { line: 2, character: 0 }, end: { line: 2, character: 1 } } }];
   send({ method: 'textDocument/publishDiagnostics', params: { uri, version, diagnostics } });
   progress([]);
 };
 const receive = ({ id, method, params }) => {
   log({ call: 'message', method, id });
   switch (method) {
-    case 'initialize': return send({ id, result: { capabilities: { hoverProvider: true }, serverInfo: { name: 'fake' } } });
+    case 'initialize': gameName = params.rootUri; return send({ id, result: { capabilities: { hoverProvider: true }, serverInfo: { name: 'fake' } } });
     case 'initialized': return send({ id: 'register', method: 'client/registerCapability', params: {} });
     case 'textDocument/didOpen':
       if (open) throw new Error('The document is already open');
@@ -100,8 +102,8 @@ export function createWorkspace() {
   const gameDir = path.join(root, 'games', 'acme', 'game');
   const data = path.join(gameDir, '.lake', 'gamedata');
   fs.mkdirSync(data, { recursive: true });
-  const build = version => fs.writeFileSync(path.join(data, 'game.json'), JSON.stringify({
-    name: 'Fake', version, worlds: { nodes: { Second: {}, First: {} }, edges: [['First', 'Second']] },
+  const build = (version, name = 'Fake') => fs.writeFileSync(path.join(data, 'game.json'), JSON.stringify({
+    name, version, worlds: { nodes: { Second: {}, First: {} }, edges: [['First', 'Second']] },
   }));
   build(1);
   for (const [world, level] of [['First', 1], ['First', 2], ['Second', 1]]) {
