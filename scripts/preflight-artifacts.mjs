@@ -3,7 +3,7 @@
 // Used by scripts/upload-artifacts.sh; run alone to check a staged tree:
 //   node scripts/preflight-artifacts.mjs [client/public]
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, snapshotParts } from "../infra/site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, graphPartsOf } from "../infra/site-objects.mjs";
 const pub = process.argv[2] ?? "client/public";
 const read = (p) => JSON.parse(readFileSync(pub + p, "utf8"));
 let bad = false, files = 0;
@@ -38,11 +38,11 @@ for (const p of pi.profiles ?? []) {
 const sn = read("/snapshots/index.json");
 for (const s of sn.snapshots ?? []) {
   need(s.url);
-  try { for (const part of snapshotParts(s)) needCopy(part.url, part.bytes); }
+  try { for (const part of graphPartsOf(s)) needCopy(part.url, part.bytes); }
   catch (e) { console.error(`snapshot ${s.url}: its ${e.message} — run scripts/compress-artifacts.mjs`); bad = true; }
   if (s.runtime && s.runtime !== rt.buildId) { console.error(`snapshot ${s.url} paired to ${s.runtime}, manifest is ${rt.buildId}`); bad = true; }
 }
 if (bad) process.exit(3);
 console.log(`preflight ok: runtime ${rt.buildId}: ${chunks} chunks, ${parts} profile parts, ${(sn.snapshots ?? []).length} snapshots${copies ? `, ${copies} compressed parts` : ""} (${files} files)`);
-const plain = (sn.snapshots ?? []).filter((s) => s.zstdParts === undefined).map((s) => s.name);
-if (plain.length) console.log(`preflight note: no zstd copy of ${plain.join(", ")}: served as gzip (scripts/compress-artifacts.mjs makes one)`);
+const plain = (sn.snapshots ?? []).filter((s) => s.graphParts === undefined).map((s) => s.name);
+if (plain.length) console.log(`preflight note: no graph copy of ${plain.join(", ")}: served as gzip (scripts/compress-artifacts.mjs makes one)`);

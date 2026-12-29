@@ -8,7 +8,7 @@ index) into client/public/snapshots, replaces their entries in the public
 index.json (entries for other names are kept), and removes the superseded
 .snapz files. The client resolves snapshots by name → digest-named URL, so a
 rebuild/restage of client/dist is needed afterwards. A staged entry starts without
-a zstd copy: run scripts/compress-artifacts.mjs next.
+a graph copy: run scripts/compress-artifacts.mjs next.
 
 The index.json it writes is the one the deploy serves (scripts/deploy-app.sh
 ships it; wasm/DEPLOY.md). A bake also writes index.<buildId>.json beside its
@@ -48,8 +48,8 @@ for e in entries:
     for o in old:
         oldfile = pub / Path(o["url"]).name
         if oldfile != dst:
-            # with the parts of its zstd copy (scripts/compress-artifacts.mjs)
-            for f in (oldfile, *sorted(pub.glob(oldfile.name.removesuffix(".snapz") + ".zst-*.snapz"))):
+            # with the parts of its graph copy (scripts/compress-artifacts.mjs)
+            for f in (oldfile, *sorted(pub.glob(oldfile.name.removesuffix(".snapz") + ".g[0-9]*-*.snapz"))):
                 if f.exists():
                     print(f"remove superseded {f.name}")
                     f.unlink()

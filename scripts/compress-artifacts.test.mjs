@@ -2,7 +2,8 @@
  * `node --test scripts/compress-artifacts.test.mjs`.
  *
  * The script runs for real on a small tree under the OS temp dir (--pub): a
- * runtime of two files and two snapshots, one of each over its slice.
+ * runtime of two files, one over its slice, and three snapshots, one of them no region
+ * the codec takes.
  */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +14,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { DECODED_SLICE, SNAPSHOT_SLICE, gzipManifestFault, snapshotPart, snapshotParts } from "../infra/site-objects.mjs";
+import { DECODED_SLICE, graphPart, graphPartsOf, gzipManifestFault } from "../infra/site-objects.mjs";
+import { decodeRegion } from "./region-codec.mjs";
+import { sampleRegion } from "./sample-region.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./compress-artifacts.mjs", import.meta.url));
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
@@ -21,7 +24,7 @@ const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 const filler = (n, seed) => { const b = Buffer.alloc(n); for (let i = 0; i < n; i += 4) b.writeUInt32LE(((i >>> 6) * 2654435761 + seed) >>> 0, i); return b; };
 
 const WASM = filler(DECODED_SLICE + 4096, 1), JS = Buffer.from("var Module = {};\n".repeat(500));
-const REGION = Buffer.concat([Buffer.from("olean"), filler(3_000_000, 7), Buffer.alloc(SNAPSHOT_SLICE - 3_000_000), filler(5000, 9)]); // 5005 bytes over a slice
+const REGIONS = { lag: sampleRegion(), nng4: sampleRegion({ size: 900, seed: 5 }), odd: Buffer.concat([Buffer.from("olean"), filler(90_000, 7)]) };
 let pub;
 const at = (rel) => path.join(pub, rel);
 const json = (rel) => JSON.parse(fs.readFileSync(at(rel), "utf8"));
@@ -48,15 +51,16 @@ before(() => {
   };
   const absent = { ...snap("absent", Buffer.from("olean, never fetched")) };
   fs.rmSync(at(absent.url));
-  fs.writeFileSync(at("snapshots/index.json"), `${JSON.stringify({ schema: "qed64.snapshot-index/v1", snapshots: [snap("lag", REGION), snap("nng4", REGION.subarray(0, 900_000)), absent] }, null, 1)}\n`);
+  fs.writeFileSync(at("snapshots/index.json"), `${JSON.stringify({ schema: "qed64.snapshot-index/v1", snapshots: [...Object.entries(REGIONS).map(([name, bytes]) => snap(name, bytes)), absent] }, null, 1)}\n`);
 });
 after(() => fs.rmSync(pub, { recursive: true, force: true }));
 
-test("the runtime and every snapshot present are compressed, each output decodes to its input, and no input changes", () => {
+test("the runtime and every snapshot present are compressed, each output decodes to its input, and no input changes", async () => {
   const before = listing(), indexBefore = json("snapshots/index.json");
   const r = run();
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /no \.snapz here for absent/);
+  assert.match(r.stdout, /^odd: it is not a compacted region: served as .* of gzip$/m);
   const after = listing();
   for (const f of Object.keys(before)) if (f !== "snapshots/index.json") assert.equal(after[f], before[f], f);
   assert.ok(!Object.keys(after).some((f) => f.endsWith(".partial")));
@@ -78,23 +82,11 @@ test("the runtime and every snapshot present are compressed, each output decodes
 
   const index = json("snapshots/index.json");
   for (const [i, e] of index.snapshots.entries()) {
-    const { zstdParts, ...rest } = e;
-    assert.deepEqual(rest, indexBefore.snapshots[i], "only zstdParts is added");
-    if (e.name === "absent") { assert.equal(zstdParts, undefined); continue; }
-    const parts = snapshotParts(e);
-    assert.equal(parts.length, e.name === "lag" ? 2 : 1);
-    const slices = parts.map(({ url, bytes }) => {
-      const zst = fs.readFileSync(at(url));
-      assert.equal(zst.length, bytes);
-      // The frame a browser must decode: at most an 8 MB window, with a content checksum (RFC 8878 §3.1.1.1).
-      const descriptor = zst[4], single = descriptor & 0x20;
-      assert.equal(zst.readUInt32LE(0), 0xfd2fb528);
-      assert.ok(descriptor & 0x04, "checksum");
-      if (!single) assert.ok(10 + (zst[5] >> 3) <= 23, "window");
-      return zlib.zstdDecompressSync(zst);
-    });
-    assert.ok(slices.slice(0, -1).every((b) => b.length === SNAPSHOT_SLICE));
-    assert.ok(Buffer.concat(slices).equals(REGION.subarray(0, e.bytes)), e.name);
+    const { graphParts, ...rest } = e;
+    assert.deepEqual(rest, indexBefore.snapshots[i], "only graphParts is added");
+    if (e.name === "absent" || e.name === "odd") { assert.equal(graphParts, undefined); continue; }
+    const parts = graphPartsOf(e).map(({ url, bytes }) => { const b = fs.readFileSync(at(url)); assert.equal(b.length, bytes); return b; });
+    assert.ok(Buffer.from(await decodeRegion(parts)).equals(REGIONS[e.name]), e.name);
   }
   assert.equal(fs.readFileSync(at("snapshots/index.json"), "utf8"), `${JSON.stringify(index, null, 1)}\n`);
 });
@@ -111,25 +103,24 @@ test("a rerun proves what is there and writes nothing", () => {
 test("a copy that changed, went missing or lost its field is made or recorded again; a part of another compression goes", () => {
   const before = listing(), index = json("snapshots/index.json"), gzip = json("runtime/runtime-manifest.gzip.json");
   const contents = (l) => Object.fromEntries(Object.entries(l).map(([f, v]) => [f, v.split(" ")[0]]));
-  const [lag, nng4] = index.snapshots, zst = at(snapshotPart(lag.url, 1)), bytes = fs.readFileSync(zst);
+  const [lag, nng4] = index.snapshots, part = at(graphPart(lag.url, 1)), bytes = fs.readFileSync(part);
   bytes[bytes.length >> 1] ^= 1; // the same size, one bit off
-  fs.writeFileSync(zst, bytes);
-  delete nng4.zstdParts; // as a restaged entry
-  fs.writeFileSync(at(snapshotPart(nng4.url, 1)), "of another slicing");
+  fs.writeFileSync(part, bytes);
+  delete nng4.graphParts; // as a restaged entry
+  fs.writeFileSync(at(graphPart(nng4.url, 2)), "of another slicing");
   fs.writeFileSync(at("snapshots/index.json"), `${JSON.stringify(index, null, 1)}\n`);
   fs.rmSync(at(gzip.files["lean.wasm"].chunks[1].url));
   fs.writeFileSync(at("runtime/chunks/lean.wasm.ffffffffffffffffffff.gz.part-000"), "older");
   const r = run();
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /^lag: .* -> .*, 2 parts \(1 new\)/m);
-  assert.match(r.stdout, /^nng4: already compressed/m);
+  for (const name of ["lag", "nng4"]) assert.match(r.stdout, new RegExp(`^${name}: .* -> .*, 2 parts`, "m"));
   assert.deepEqual(contents(listing()), contents(before));
 });
 
 test("an input that is not what the tracked files name fails, exit 1, and leaves no copy of it", () => {
   const { snapshots: [lag] } = json("snapshots/index.json"), good = fs.readFileSync(at(lag.url));
-  for (const { url } of snapshotParts(lag)) fs.rmSync(at(url));
-  fs.writeFileSync(at(lag.url), zlib.gzipSync(REGION, { level: 1 }));
+  for (const { url } of graphPartsOf(lag)) fs.rmSync(at(url));
+  fs.writeFileSync(at(lag.url), zlib.gzipSync(REGIONS.lag, { level: 1 }));
   const chunk = json("runtime/runtime-manifest.json").files["lean.js"].chunks[0].url;
   fs.rmSync(at("runtime/runtime-manifest.gzip.json"));
   fs.writeFileSync(at(chunk), Buffer.concat([JS.subarray(1), Buffer.from("x")]));
@@ -139,7 +130,7 @@ test("an input that is not what the tracked files name fails, exit 1, and leaves
   assert.match(r.stderr, /^lag: .*\.snapz is not the \.snapz the index names/m);
   assert.match(r.stderr, /FAILED: runtime, lag/);
   assert.ok(!fs.existsSync(at("runtime/runtime-manifest.gzip.json")));
-  assert.ok(!fs.readdirSync(at("snapshots")).some((f) => f.startsWith("lag.") && f.includes(".zst-")));
+  assert.ok(!fs.readdirSync(at("snapshots")).some((f) => f.startsWith("lag.") && f.includes(".g1-")));
   fs.writeFileSync(at(chunk), JS);
   fs.writeFileSync(at(lag.url), good);
 });

@@ -46,9 +46,10 @@
  * And the compressed copies of the two big downloads (site-objects.mjs says
  * what they are; wasm/DEPLOY.md "Compressed copies"): the runtime manifest URL
  * answers with the site's gzip description of the release's runtime, from the
- * deploy like the indexes; its parts and the parts of a snapshot's zstd copy are
- * the site's own R2 objects. The release's plain parts and the .snapz files keep
- * answering as they did, for the tabs and the service workers that know them.
+ * deploy like the indexes, and its parts are the site's own R2 objects. The parts
+ * of a snapshot's graph copy are files under /snapshots/ like any other, and need no
+ * rule here. The release's plain parts and the .snapz files keep answering as they
+ * did, for the tabs and the service workers that know them.
  */
 
 import release from "../wasm/lean4-wasm64-release.json" with { type: "json" };
@@ -60,7 +61,7 @@ import {
   releaseRoutes as edgeReleaseRoutes,
   resolveRange,
 } from "qed64/edge";
-import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, acceptsZstd, isSnapshotPart, runtimePartObject } from "./site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, runtimePartObject } from "./site-objects.mjs";
 
 // The library's own Range helpers (verbatim lean4game's before it moved to
 // the library), exported for worker.test.mjs.
@@ -168,32 +169,16 @@ async function serveRuntimeManifest(request, env, ctx, kit) {
 
 /** An artifact's response as opaque bytes, whatever type its object was uploaded
  * with: Cloudflare compresses a response of a type it knows, or of none. Errors
- * keep theirs. `zstd`: the body already is what the header then says. */
-function opaque(response, zstd = false) {
+ * keep theirs. */
+function opaque(response) {
   const headers = new Headers(response.headers);
-  const init = { status: response.status, headers };
-  if (response.status === 200 || response.status === 206) {
-    headers.set("Content-Type", "application/octet-stream");
-    if (zstd) {
-      headers.set("Content-Encoding", "zstd");
-      init.encodeBody = "manual";
-    }
-  }
-  return new Response(response.body, init);
+  if (response.status === 200 || response.status === 206) headers.set("Content-Type", "application/octet-stream");
+  return new Response(response.body, { status: response.status, headers });
 }
 
 /** A gzip runtime part, from the site's own object. Never a Content-Encoding: the
  * page's worker verifies the part as served, then inflates it itself. */
 const serveRuntimePart = async (request, env, ctx, kit) => opaque(await kit.serveArtifact(request, runtimePartObject(new URL(request.url).pathname)));
-
-/** A part of a snapshot's zstd copy, declared as zstd to a client that decodes it.
- * To any other it is the object's bytes, undeclared: snapshot-parts.worker.js sees
- * that they are not the region and takes the .snapz. */
-async function serveSnapshotPart(request, env, ctx, kit) {
-  const response = opaque(await kit.serveArtifact(request, new URL(request.url).pathname), acceptsZstd(request));
-  response.headers.append("Vary", "Accept-Encoding");
-  return response;
-}
 
 /** This site's worker for a release record: what the default export is for
  * wasm/lean4-wasm64-release.json, built the same way for another record
@@ -215,10 +200,6 @@ export function siteWorker(record = release) {
       match: (url) => runtimePartObject(url.pathname) !== null,
       rawHeaders: true,
       handle: serveRuntimePart,
-    }, {
-      match: (url) => isSnapshotPart(url.pathname),
-      rawHeaders: true,
-      handle: serveSnapshotPart,
     }],
   });
 }

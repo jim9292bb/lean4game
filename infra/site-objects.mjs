@@ -12,14 +12,12 @@
  * whole file verified again against the release's digest.
  *
  * The snapshots. Beside a <name>.snapz (gzip, what the index names and the
- * digest covers) the site may hold the same region as zstd, a fifth smaller, in
- * parts: <name>.<digest>.zst-NNN.snapz, each a zstd frame of its own that decodes
- * to SNAPSHOT_SLICE bytes of the region. The index entry's `zstdParts` lists their
- * sizes. A page has no zstd decoder of its own, so the Worker declares a part
- * Content-Encoding: zstd and the browser decodes it. In parts, because a browser
- * does not resume a cut download that has a Content-Encoding (Chromium 159 asks for
- * all of it again), and does resume the .snapz, which has none: a cut then costs a
- * part, not the region (client/public/snapshot-parts.worker.js).
+ * digest covers) the site may hold the same region as the object graph it is, under a
+ * quarter of the size, in parts: <name>.<digest>.g1-NNN.snapz, made by
+ * wasm/region-codec. Part 000 is what the others share, every other part a segment of
+ * the region that decodes by itself. The index entry's `graphParts` lists their sizes.
+ * To the Worker and every cache they are files like the .snapz; the page decodes them
+ * (client/public/snapshot-parts.worker.js).
  *
  * Both are optional: without them every URL answers as it did before. The .snapz
  * always answers as it did before. */
@@ -49,43 +47,22 @@ export function runtimePartObject(pathname) {
   return name === undefined ? null : `/snapshots/runtime/${name}`;
 }
 
-/** Every zstd part but a region's last decodes to exactly this: large enough to
- * compress as well as the whole region does (the window is 8 MB), small enough that
- * a cut costs little (some 15 MB of a Mathlib game's parts). The names do not say
- * it, so changing it needs new names: an immutable part cached under the old one
- * holds another slice. */
-export const SNAPSHOT_SLICE = 64 * 1024 * 1024;
+/** The version of the parts' format (FORMAT in wasm/region-codec/region-codec.c). It is in
+ * their names: a part is cached for a year under the one it has. */
+export const GRAPH_FORMAT = 1;
 
-/* The names end in .snapz because that is what a service worker leaves to the
- * network, also the ones already installed; any other name under /snapshots/ it
- * would keep a second copy of. */
-const ZSTD_PART = /^\/snapshots\/.+\.zst-\d{3}\.snapz$/;
+/** Part `i` of the graph copy of the snapshot at a .snapz URL. The names end in .snapz
+ * because that is what a service worker leaves to the network, also the ones already
+ * installed; any other name under /snapshots/ it would keep a second copy of. */
+export const graphPart = (snapzUrl, i) => snapzUrl.replace(/\.snapz$/, `.g${GRAPH_FORMAT}-${String(i).padStart(3, "0")}.snapz`);
 
-/** Whether a path names a part of a snapshot's zstd copy. */
-export const isSnapshotPart = (pathname) => ZSTD_PART.test(pathname);
-
-/** Part `i` of the zstd copy of the snapshot at a .snapz URL. */
-export const snapshotPart = (snapzUrl, i) => snapzUrl.replace(/\.snapz$/, `.zst-${String(i).padStart(3, "0")}.snapz`);
-
-/** The parts of an index entry's zstd copy, `{ url, bytes }` in order; none when it
- * names none. Throws on a `zstdParts` that cannot be this entry's. */
-export function snapshotParts(entry) {
-  const sizes = entry.zstdParts;
+/** The parts of an index entry's graph copy, `{ url, bytes }` in order; none when it
+ * names none. Throws on a `graphParts` that cannot be one. */
+export function graphPartsOf(entry) {
+  const sizes = entry.graphParts;
   if (sizes === undefined) return [];
-  const count = Math.ceil(entry.bytes / SNAPSHOT_SLICE);
-  if (!Array.isArray(sizes) || sizes.length !== count || !sizes.every(positive)) throw new Error(`zstdParts is ${JSON.stringify(sizes)}, not the sizes of the ${count} parts of a region of ${entry.bytes} bytes`);
-  return sizes.map((bytes, i) => ({ url: snapshotPart(entry.url, i), bytes }));
-}
-
-/** Whether the client that sent this request decodes zstd. Cloudflare rewrites
- * Accept-Encoding to "br, gzip" before a Worker runs and keeps the client's own
- * value in request.cf.clientAcceptEncoding. */
-export function acceptsZstd(request) {
-  const sent = request.cf?.clientAcceptEncoding || request.headers.get("accept-encoding") || "";
-  return sent.split(",").some((item) => {
-    const [coding, ...params] = item.split(";").map((s) => s.trim().toLowerCase());
-    return coding === "zstd" && !params.some((p) => /^q\s*=\s*0(?:\.0*)?$/.test(p));
-  });
+  if (!Array.isArray(sizes) || sizes.length < 2 || sizes.length > 1000 || !sizes.every(positive)) throw new Error(`graphParts is ${JSON.stringify(sizes)}, not the sizes of a head part and its segments`);
+  return sizes.map((bytes, i) => ({ url: graphPart(entry.url, i), bytes }));
 }
 
 const positive = (n) => Number.isSafeInteger(n) && n > 0;

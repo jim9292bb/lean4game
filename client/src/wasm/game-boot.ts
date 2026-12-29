@@ -1101,6 +1101,10 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
         if (removed.length) console.info(`[game-boot] removed ${removed.length} stale cached region(s): ${removed.join(", ")}`);
       } catch (e) { console.warn("[game-boot] stale region sweep skipped:", e); }
     }
+    // The region starts now, from the site's graph parts, not when a session exists to
+    // ask for it: what comes between is a second or two of small files. A Prepare
+    // of this page that already fetches it is waited for below.
+    if (!inFlightPrepare(snapshot)) startParts(entry);
     const bundle = await ensureBundle();
     // A boot the link held (a first play offline): the page's own reads of
     // game.json, the level's file and the inventory failed meanwhile, their
@@ -1176,9 +1180,9 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
     // initialBytesFor): the game's reads none — its snapshot covers every
     // level header — so every session gets "", not the relay's last text
     // through `lastText`, a member the v1 contract does not name (QD-API-3).
-    // startParts, for every session the relay makes: the region from the site's
-    // zstd parts, which the session's snapshot load joins. It runs beside the
-    // runtime's download and compile, not after them.
+    // startParts again, for every session the relay makes: it joins the download
+    // begun above, or starts one when that failed or the region has gone since; the
+    // session's snapshot load joins it in turn.
     const relay = new LspRelay(
       (opts) => { startParts(entry); return new ResidentSession({ artifacts, ui, policy, headerText: "", files }, opts ?? {}); },
       { status: (st) => publishRelayStatus(st, ui) },

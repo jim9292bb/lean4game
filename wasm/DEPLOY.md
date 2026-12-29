@@ -31,7 +31,7 @@ library's rules (a re-cut `-r<N>` id is accepted).
 |---|---|---|
 | App shell (`client/dist` minus artifact dirs) and the site's two indexes (`/snapshots/index.json`, `/profiles/index.json`) | Workers static assets, `wasm/out/deploy` | ~127 MB, ~2,200 files, largest 22.9 MiB (cap 25 MiB) |
 | Lean runtime chunks, Lean core pack (`/runtime/*`, `/profiles/*`) | R2 bucket `qed64-artifacts`, prefix `lean4-wasm64/<release id>/`: the lean4 fork's toolchain release, shared with the QED64 editor and the widgets showcase, uploaded once by the release owner | runtime 110 MB, core pack 120 MB (Lean 4.36) |
-| Compressed copies of the two downloads ("Compressed copies" below) | the gzip runtime manifest in the deploy; its parts and the snapshots' zstd parts in R2, prefix `lean4game/snapshots/` | runtime 17 MB; `lag` 283 MB for its 357 MB |
+| Compressed copies of the two downloads ("Compressed copies" below) | the gzip runtime manifest in the deploy; its parts and the snapshots' graph parts in R2, prefix `lean4game/snapshots/` | runtime 17 MB; `lag` 85 MB for its 357 MB |
 | Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.4 GB on the wire at Lean 4.36 (each game is downloaded only when first played) |
 
 Two owners, two prefixes (the release's hosting rules,
@@ -58,7 +58,7 @@ with are the same, checked by the same digests and sizes. Every copy is optional
 | | As published | The site's copy | Named by |
 |---|---|---|---|
 | Runtime (`lean.js`, `lean.wasm`) | 110 MB, plain 16 MiB parts, the release's | 17 MB, the same slices as gzip members | `client/public/runtime/runtime-manifest.gzip.json` (runtime/v2, tracked, in the deploy) |
-| A game's snapshot | `<name>.<digest>.snapz`, gzip | about a fifth smaller, zstd, 64 MiB of the region per part | `zstdParts` in its entry of the tracked `client/public/snapshots/index.json` |
+| A game's snapshot | `<name>.<digest>.snapz`, gzip | under a quarter of that: the object graph itself, about 40 MB of the region per part (`wasm/region-codec`) | `graphParts` in its entry of the tracked `client/public/snapshots/index.json` |
 
 - **The runtime.** The Worker answers `/runtime/runtime-manifest.json` with the
   deploy's gzip manifest when there is one, else with the release's. The parts are
@@ -66,17 +66,27 @@ with are the same, checked by the same digests and sizes. Every copy is optional
   `lean4game/snapshots/runtime/` because `/runtime/*` belongs to the release. The
   release's manifest file, its plain parts and `scripts/fetch-artifacts.mjs` are
   as before.
-- **The snapshots.** The page reads `<name>.<digest>.zst-NNN.snapz` through
-  `client/public/snapshot-parts.worker.js`, which wraps qed64's prefetch worker. A
-  page has no zstd decoder of its own, so the Worker sends a part with
-  `Content-Encoding: zstd` and the browser decodes it. The `.snapz` answers as before,
-  and is what the page takes when a part is missing or was not decoded, and what
-  the checker streams without OPFS.
-- **Why parts.** Chromium resumes a cut download only when it has no
-  `Content-Encoding` (seen on 159, for gzip and zstd). One zstd response would
-  start over after a cut, which the `.snapz` does not ("Range requests" below). A cut
-  now costs the part it hit, about 15 MB, and a reload finds the parts before it in
-  the HTTP cache.
+- **The snapshots.** A `.snapz` is a memory image: 32 million objects and the pointers
+  between them, for `lag`. gzip sees bytes; `wasm/region-codec` walks the objects in the
+  order the compactor wrote them, predicts what each points to, and leaves out the
+  hashes Lean can compute (`wasm/region-codec/README.md`). The page reads
+  `<name>.<digest>.g1-NNN.snapz` through `client/public/snapshot-parts.worker.js`,
+  which wraps qed64's prefetch worker and decodes on up to six threads while the parts
+  arrive. The region it stores is the same, byte for byte: every segment carries a
+  checksum, and the script decodes what it made and compares before it keeps it.
+- **The `.snapz` stays.** It answers as before, and is what the page takes when a part is
+  missing, a segment decodes to other bytes or there is no memory to decode in (from
+  where the parts stopped, when some had been stored), and what the checker streams
+  without OPFS. A region the codec does not know (a new Lean's layout) gets no parts, and
+  the script says so.
+- **What it costs.** Decoding takes about 13 s of one 2.1 GHz server core for `lag`, 4 s on
+  three, and the memory of the region and an eighth more until it is stored; the checker
+  loads the region only after that. The browser's peak was 2.6 GB, 2.2 GB with the `.snapz`.
+- **Why parts.** They decode side by side, and a cut costs only the parts under way, 2 to
+  6 MB each: a reload finds the others in the HTTP cache.
+- **Another format.** Raise `FORMAT` in `region-codec.c` and `GRAPH_FORMAT` in
+  `infra/site-objects.mjs`, and the `g1` in the page's worker: parts are cached for a year
+  under their names.
 - **Why the names end in `.snapz`.** Every service worker of this site, installed
   ones too, leaves those requests to the network. Any other name it would cache a
   second time.
@@ -119,9 +129,9 @@ inert in R2 until the deploy of the index that names it.
    `release.json` byte for byte.
    Then, after a new release or a rebake, `node scripts/compress-artifacts.mjs` (the
    bundle lane runs it): it writes the compressed copies, the gzip manifest and
-   `zstdParts`; commit the two tracked files with the index. A quarter of an hour of
-   one core for the largest snapshot, spread over all cores; parts that still match
-   are kept. It needs Node 22.15 or newer.
+   `graphParts`; commit the two tracked files with the index. Half a minute for the
+   largest snapshot on four cores, in about 4 GB of memory; parts that still prove right
+   are kept.
 1. `scripts/upload-artifacts.sh` — **before the push**. Preflights
    `client/public` (`scripts/preflight-artifacts.mjs`: every chunk, profile
    part and snapshot present and paired to the manifest's build id), checks
@@ -129,7 +139,7 @@ inert in R2 until the deploy of the index that names it.
    `lean4-wasm64/<release id>/release.json` is byte-identical to
    `wasm/lean4-wasm64-release.json` (else it prints the release upload and
    stops), then `rclone copy` (never sync) of the gzip runtime parts into
-   `lean4game/snapshots/runtime/` and of every `.snapz`, the zstd parts among them,
+   `lean4game/snapshots/runtime/` and of every `.snapz`, the graph parts among them,
    into `lean4game/snapshots/`, and nothing else: no index. Needs the
    `qed64-r2` rclone remote (R2 API token scoped to the bucket, see the
    QED64 doc). Later runs transfer only changed snapshots.
@@ -213,7 +223,7 @@ its rebake) would make every boot refuse every game. Keep them in one commit.
 `scripts/deploy-guard.test.mjs` runs the same check on the tracked files, so the
 test job catches it first.
 
-Then, before the deploy, one HEAD on the live origin for every `.snapz` and zstd part
+Then, before the deploy, one HEAD on the live origin for every `.snapz` and graph part
 that the tracked index names and every part of the gzip runtime manifest. A 404, a size other than the index's, or a 5xx or network
 error after three tries (2 s, then 4 s) refuses, exit 1, and nothing deploys:
 upload, then re-run the deploy ('Re-run failed jobs' in CI: the refused run's
@@ -288,7 +298,7 @@ The Worker version that was live when this change was first pushed stays a
 rollback target until the next runtime adoption after it is live and stable
 (QED64's default, chosen 2026-11-01). Then the four kinds of key in the table
 above can go, which leaves only digest-named `.snapz` under `lean4game/`.
-Superseded `.snapz` (their zstd parts too, and `snapshots/runtime/` parts no tracked
+Superseded `.snapz` (their graph parts too, and `snapshots/runtime/` parts no tracked
 gzip manifest names) are garbage-collected the same way, deliberately, once no
 rollback needs them.
 
@@ -364,7 +374,7 @@ port itself — survey, source pin and patch, options, probe, languages — is
 3. **Stage**: `--lanes bundle`, i.e. `scripts/stage-snapshots.py
    wasm/out/staging/<build id>/snapshots <snapshot>` (copies the `.snapz` and
    upserts `client/public/snapshots/index.json`), `scripts/compress-artifacts.mjs`
-   (its zstd parts), `scripts/stage-game-assets.sh`
+   (its graph parts), `scripts/stage-game-assets.sh`
    (`client/public/{data,i18n}/<id>` and `api/games` for every catalog
    row) and the client build. Smoke it locally with
    `node /Users/fawadhaider/code/wasm64-lean-fable/qed64/work/games-smoke.mjs http://localhost:3006`
@@ -419,10 +429,9 @@ immutable prefix.
 - `curl -s …/snapshots/index.json | cmp - client/public/snapshots/index.json`
   from the deployed commit → no output (the deploy's index, not R2's), and
   `curl -sI` of it → `must-revalidate`.
-- `curl -s -o /dev/null -D - -H 'Accept-Encoding: zstd' …/snapshots/<name>.<digest>.zst-000.snapz`
-  → 200, `content-encoding: zstd`, `content-length` the first number of the entry's
-  `zstdParts`; without the header, no `content-encoding`. A gzip runtime part
-  → never a `content-encoding`.
+- `curl -s -o /dev/null -D - …/snapshots/<name>.<digest>.g1-000.snapz` → 200,
+  `content-length` the first number of the entry's `graphParts`, no `content-encoding`;
+  a gzip runtime part neither.
 - Open `/#/g/hhu-adam/NNG4/world/Tutorial/level/1`: first visit downloads
   the runtime plus the game's snapshot (the loading pane shows the phases),
   later visits boot in ~10–20 s. The headless check for every listed game
@@ -456,10 +465,9 @@ every `index.json` and R2's frozen per-runtime copies (`index.<buildId>.json`,
 The chunks are `application/octet-stream`,
 so the edge never recompresses them and the client's SHA-256 verification
 sees the bytes as uploaded (the local `scripts/serve-dist.mjs` exists for
-the same reason: vite's preview gzip broke the digests). The site's compressed parts
-are sent as `application/octet-stream` whatever type their upload gave them; a
-snapshot's zstd part is the one response with a `Content-Encoding` of the Worker's own
-("Compressed copies").
+the same reason: vite's preview gzip broke the digests). The site's gzip runtime
+parts are sent as `application/octet-stream` whatever type their upload gave them; no
+response has a `Content-Encoding` of the Worker's own.
 
 ## Range requests
 
@@ -478,7 +486,7 @@ reload, a closed tab or an outage leaves a truncated entry in Chrome's HTTP
 cache (`.snapz` requests bypass the service worker), and the next fetch
 sends `Range` + `If-Range` for the missing tail only — before this the
 origin answered `200` and the whole 150–280 MB crossed the network again.
-A snapshot read from its zstd parts does not need it: a cut costs one part
+A snapshot read from its graph parts does not need it: a cut costs the parts under way
 ("Compressed copies").
 For a `.snapz` the client does **not** resume yet: `snapshot-prefetch.worker.js` still
 discards its `.raw.partial` and re-inflates from byte 0 (the partial is the

@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { RUNTIME_GZIP_MANIFEST, SNAPSHOT_SLICE, acceptsZstd, isSnapshotPart, runtimePartObject, snapshotPart, snapshotParts } from "./site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, graphPart, graphPartsOf, runtimePartObject } from "./site-objects.mjs";
 import worker, { CONTENT_SECURITY_POLICY, SITE_PREFIX, artifactKey, isImmutable, parseRange, releaseRoutes, resolveRange } from "./worker.js";
 
 const RELEASE = JSON.parse(readFileSync(new URL("../wasm/lean4-wasm64-release.json", import.meta.url), "utf8"));
@@ -687,23 +687,10 @@ test("qed64/edge: a re-cut release (-r<N>) through the site's own worker — R2 
   assert.deepEqual(ARTIFACTS.calls.map((c) => c.key), [`${REL}runtime${runtimeManifest.slice("/runtime".length)}`]);
 });
 
-/* The compressed copies (site-objects.mjs): the gzip runtime and the zstd snapshots. */
+/* The compressed copies (site-objects.mjs): the gzip runtime and the snapshots' graph parts. */
 const RUNTIME = "/runtime/runtime-manifest.json";
 const GZ_PART = "/runtime/chunks/lean.wasm.0123456789abcdef0123.gz.part-000";
-const ZST = snapshotPart(SNAPZ, 7);
-const ZST_BYTES = Uint8Array.from({ length: 700 }, (_, i) => (i * 11 + 5) % 256);
-const ZST_ETAG = '"zstd-object"';
 const CHROME = "gzip, deflate, br, zstd";
-
-/** makeEnv with a part of the zstd copy in R2 beside the .snapz (typed as rclone may type it). */
-function zstdEnv() {
-  const env = makeEnv();
-  env.ARTIFACTS = fakeBucket({
-    ["lean4game" + SNAPZ]: { bytes: BYTES, etag: ETAG, contentType: "application/octet-stream" },
-    ["lean4game" + ZST]: { bytes: ZST_BYTES, etag: ZST_ETAG, contentType: "application/zstd" },
-  });
-  return env;
-}
 
 test("gzip runtime: the manifest's URL answers with this deploy's gzip manifest, revalidating; R2 is never asked", async () => {
   for (const method of ["GET", "HEAD"]) {
@@ -755,71 +742,26 @@ test("gzip runtime: a part is the site's object, immutable, and never carries a 
   assert.equal((await call(env, "/runtime/chunks/lean.wasm.ffff.gz.part-000")).status, 404, "a part that was never uploaded");
 });
 
-test("zstd snapshot: a part is its own object, declared as zstd to a client that decodes it", async () => {
-  assert.equal(ZST, SNAPZ.replace(/\.snapz$/, ".zst-007.snapz"));
-  const env = zstdEnv();
-  const response = await call(env, ZST, { headers: { "accept-encoding": CHROME } });
+test("graph parts: each is a file under /snapshots/ like the .snapz, immutable, resumable and never with a Content-Encoding", async () => {
+  const PART = graphPart(SNAPZ, 7), key = "lean4game" + PART;
+  assert.equal(PART, SNAPZ.replace(/\.snapz$/, ".g1-007.snapz"));
+  const env = { ...makeEnv(), ARTIFACTS: fakeBucket({ [key]: { bytes: BYTES, etag: ETAG, contentType: "application/octet-stream" } }) };
+  const response = await call(env, PART, { headers: { "accept-encoding": CHROME } });
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get("content-encoding"), "zstd");
-  assert.equal(response.headers.get("vary"), "Accept-Encoding");
-  assert.equal(response.headers.get("etag"), ZST_ETAG);
-  assert.equal(response.headers.get("content-length"), "700");
-  assert.equal(response.headers.get("content-type"), "application/octet-stream");
+  assert.equal(response.headers.get("content-encoding"), null);
+  assert.equal(response.headers.get("content-type"), "application/octet-stream", "a type Cloudflare does not compress");
+  assert.equal(response.headers.get("content-length"), String(BYTES.length), "how the page's worker tells a cut");
   assert.equal(response.headers.get("cache-control"), IMMUTABLE);
   assertIsolated(response);
-  assert.deepEqual(await bodyBytes(response), ZST_BYTES);
-  assert.deepEqual(env.ARTIFACTS.calls, [{ op: "get", key: "lean4game" + ZST, range: null }]);
-  const head = await call(env, ZST, { method: "HEAD", headers: { "accept-encoding": CHROME } });
-  assert.equal(head.headers.get("content-encoding"), "zstd");
-  assert.equal(head.headers.get("content-length"), "700");
-  assert.equal(head.body, null);
+  assert.deepEqual(await bodyBytes(response), BYTES);
+  assert.deepEqual(env.ARTIFACTS.calls, [{ op: "get", key, range: null }]);
+  assert.equal((await call(makeEnv(), PART)).status, 404);
 });
 
-test("zstd snapshot: to a client that does not decode it a part is plain bytes, varying; an error declares nothing", async () => {
-  for (const encodings of [undefined, "gzip, br", "identity", "gzip, zstd;q=0"]) {
-    for (const method of ["GET", "HEAD"]) {
-      const response = await call(zstdEnv(), ZST, { method, headers: encodings ? { "accept-encoding": encodings } : {} });
-      assert.equal(response.status, 200, encodings);
-      assert.equal(response.headers.get("content-encoding"), null, encodings);
-      assert.equal(response.headers.get("vary"), "Accept-Encoding", encodings);
-      assert.equal(response.headers.get("content-length"), "700", "the size the deploy guard asks for");
-      if (method === "GET") assert.deepEqual(await bodyBytes(response), ZST_BYTES);
-    }
-  }
-  const missing = await call(makeEnv(), ZST, { headers: { "accept-encoding": CHROME } });
-  assert.equal(missing.status, 404);
-  assert.equal(missing.headers.get("cache-control"), "no-store");
-  assert.equal(missing.headers.get("content-encoding"), null);
-  assert.equal((await call(zstdEnv(), ZST, { method: "POST", headers: { "accept-encoding": CHROME } })).status, 405);
-});
-
-test("zstd snapshot: the .snapz answers a client that accepts zstd as it always did, so a cut download still resumes", async () => {
-  const env = zstdEnv();
-  const whole = await call(env, SNAPZ, { headers: { "accept-encoding": CHROME } });
-  assert.equal(whole.headers.get("content-encoding"), null);
-  assert.equal(whole.headers.get("vary"), null);
-  assert.deepEqual(await bodyBytes(whole), BYTES);
-  const rest = await call(env, SNAPZ, { headers: { range: "bytes=600-", "if-range": ETAG, "accept-encoding": CHROME } });
-  assert.equal(rest.status, 206);
-  assert.equal(rest.headers.get("content-encoding"), null);
-  assert.deepEqual(await bodyBytes(rest), BYTES.slice(600));
-});
-
-test("snapshotParts: an entry's parts in order, none without zstdParts, and a list that is not this region's throws", () => {
-  const entry = { url: SNAPZ, bytes: 2 * SNAPSHOT_SLICE + 1, zstdParts: [30, 20, 10] };
-  const parts = snapshotParts(entry);
-  assert.deepEqual(parts, [30, 20, 10].map((bytes, i) => ({ url: snapshotPart(SNAPZ, i), bytes })));
-  assert.ok(parts.every((p) => isSnapshotPart(p.url) && isImmutable(p.url)));
-  for (const url of [SNAPZ, INDEX, "/snapshots/x.zst-0.snapz", "/runtime/x.zst-000.snapz"]) assert.equal(isSnapshotPart(url), false, url);
-  assert.deepEqual(snapshotParts({ url: SNAPZ, bytes: 10 }), []);
-  for (const zstdParts of [[30, 20], [30, 20, 10, 5], [30, 20, 0], [30, 20, "10"], 60, null]) assert.throws(() => snapshotParts({ ...entry, zstdParts }), /not the sizes of the 3 parts/);
-});
-
-test("acceptsZstd: the client's own list, which Cloudflare keeps in request.cf when it rewrites the header", () => {
-  const ask = (header, cf) => acceptsZstd({ headers: new Headers(header === null ? {} : { "accept-encoding": header }), ...(cf === undefined ? {} : { cf: { clientAcceptEncoding: cf } }) });
-  assert.equal(ask("br, gzip", CHROME), true, "rewritten");
-  assert.equal(ask(CHROME, "gzip"), false, "the client's value decides");
-  assert.equal(ask("br, gzip", ""), false, "a client that sent none");
-  for (const yes of [CHROME, "zstd", "ZSTD", "zstd;q=0.1", "gzip;q=1.0, zstd; q=0.5"]) assert.equal(ask(yes), true, yes);
-  for (const no of [null, "", "identity", "*", "br, gzip", "zstd;q=0", "zstd; q=0.000", "x-zstd", "dcz"]) assert.equal(ask(no), false, String(no));
+test("graphPartsOf: an entry's parts in order, none without graphParts, and a list that cannot be one throws", () => {
+  const parts = graphPartsOf({ url: SNAPZ, bytes: 900, graphParts: [3, 20, 10] });
+  assert.deepEqual(parts, [3, 20, 10].map((bytes, i) => ({ url: graphPart(SNAPZ, i), bytes })));
+  assert.ok(parts.every((p) => isImmutable(p.url) && p.url.endsWith(".snapz")), "what every service worker leaves to the network");
+  assert.deepEqual(graphPartsOf({ url: SNAPZ, bytes: 10 }), []);
+  for (const graphParts of [[], [30], [30, 0], [30, "10"], 60, null]) assert.throws(() => graphPartsOf({ url: SNAPZ, bytes: 900, graphParts }), /not the sizes of a head part and its segments/);
 });

@@ -21,7 +21,7 @@
 // 2026-10-09, the class of QED64's 2026-10-08 outage, its HARDENING #64).
 //
 // So must the site's compressed copies (infra/site-objects.mjs), where the tracked
-// files name them: the parts of an entry's zstd copy (`zstdParts`) and every part of the gzip
+// files name them: the parts of an entry's graph copy (`graphParts`) and every part of the gzip
 // runtime manifest, which must also describe the release's runtime.
 //
 // It checks only site-owned files. Every Worker of this site, old or new,
@@ -61,7 +61,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, runtimePartObject, snapshotParts } from "../infra/site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, runtimePartObject, graphPartsOf } from "../infra/site-objects.mjs";
 
 export const DEFAULT_ORIGIN = "https://lean4game.fawadworkaddress.workers.dev";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -99,7 +99,7 @@ function readJson(file, what) {
 }
 
 /** The .snapz entries of a snapshot index, `{ name, url, size, runtime }` (size = transfer ?? bytes),
- * with `parts`, `{ url, size }` for each part of its zstd copy (none when the index names none). Throws a Refusal. */
+ * with `parts`, `{ url, size }` for each part of its graph copy (none when the index names none). Throws a Refusal. */
 export function entriesOf(indexFile) {
   const index = readJson(indexFile, "index");
   if (index === null || typeof index !== "object" || index.schema !== INDEX_SCHEMA || !Array.isArray(index.snapshots)) {
@@ -117,7 +117,7 @@ export function entriesOf(indexFile) {
     }
     let parts;
     try {
-      parts = snapshotParts(entry).map(({ url, bytes }) => ({ url, size: bytes }));
+      parts = graphPartsOf(entry).map(({ url, bytes }) => ({ url, size: bytes }));
     } catch (e) {
       throw new Refusal(`snapshot ${name} (${entry.url}): its ${e.message}`);
     }
@@ -195,7 +195,7 @@ async function head(href, fetchImpl, sleep, note) {
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** HEAD every .snapz of `index` on `origin`, in index order, each followed by its
- * zstd parts when the index names them, then `parts` (gzipPartsOf), stopping at the
+ * graph parts when the index names them, then `parts` (gzipPartsOf), stopping at the
  * first refusal. Resolves `{ ok, lines }` (each line starts `deploy-guard: `; a
  * refusal is the last line); never rejects. */
 export async function checkLiveSnapshots({ index = DEFAULT_INDEX, parts = [], origin = DEFAULT_ORIGIN, fetchImpl = fetch, sleep = defaultSleep } = {}) {

@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_INDEX, DEFAULT_ORIGIN, Refusal, USAGE, checkLiveSnapshots, checkPairing, entriesOf, gzipPartsOf, main } from "./deploy-guard.mjs";
-import { DECODED_SLICE, RUNTIME_V2, snapshotPart } from "../infra/site-objects.mjs";
+import { DECODED_SLICE, RUNTIME_V2, graphPart } from "../infra/site-objects.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(root, "scripts/deploy-guard.mjs");
@@ -402,18 +402,18 @@ test("compressed copies: a gzip manifest of the release's runtime pairs, and its
   assert.deepEqual(parts, [300, 7].map((size, i) => ({ url: `/snapshots/runtime/lean.wasm.0123456789abcdef0123.gz.part-00${i}`, size })));
   assert.deepEqual(gzipPartsOf(tree().root), [], "a tree without one serves the release's");
   answers.set(NNG4, { statuses: [200], length: 1000 });
-  const zst = snapshotPart(NNG4, 0);
-  answers.set(zst, { statuses: [200], length: 800 });
+  const graph = [80, 700].map((size, i) => ({ url: graphPart(NNG4, i), size }));
+  for (const p of graph) answers.set(p.url, { statuses: [200], length: p.size });
   for (const p of parts) answers.set(p.url, { statuses: [200], length: p.size });
-  const index = indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), zstdParts: [800] }] });
+  const index = indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), graphParts: [80, 700] }] });
   const r = await check(index, origin, parts);
   assert.equal(r.ok, true, r.lines.join("\n"));
-  assert.deepEqual(seen.map((s) => s.path), [NNG4, zst, ...parts.map((p) => p.url)]);
-  assert.equal(r.lines.at(-1), `deploy-guard: OK 1 snapshot(s) and 3 compressed part(s) live on ${origin}`);
+  assert.deepEqual(seen.map((s) => s.path), [NNG4, ...[...graph, ...parts].map((p) => p.url)]);
+  assert.equal(r.lines.at(-1), `deploy-guard: OK 1 snapshot(s) and 4 compressed part(s) live on ${origin}`);
   answers.delete(parts[1].url);
   assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: \/snapshots\/runtime\/lean\.wasm\..*part-001: HTTP 404 .* upload it first/);
-  answers.set(zst, { statuses: [200], length: 801 });
-  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: .*\.zst-000\.snapz: .* answers 801 bytes, the tracked files say 800/);
+  answers.set(graph[1].url, { statuses: [200], length: 701 });
+  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: .*\.g1-001\.snapz: .* answers 701 bytes, the tracked files say 700/);
 });
 
 test("compressed copies: every HEAD accepts no encoding, so its size is the object's own", async () => {
@@ -443,10 +443,10 @@ test("compressed copies: a gzip manifest that is not of the release's runtime re
   }
 });
 
-test("compressed copies: zstdParts that are not this region's sizes refuse", async () => {
-  for (const zstdParts of [[0], [-1], ["800"], [], [400, 400], 800, null]) {
-    const r = await check(indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), zstdParts }] }));
-    assert.match(r.lines.at(-1), /REFUSED: snapshot nng4 .*: its zstdParts is .*, not the sizes of the 1 parts/);
+test("compressed copies: graphParts that cannot be a copy's sizes refuse", async () => {
+  for (const graphParts of [[80, 0], [80, -1], [80, "700"], [], [800], 800, null]) {
+    const r = await check(indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), graphParts }] }));
+    assert.match(r.lines.at(-1), /REFUSED: snapshot nng4 .*: its graphParts is .*, not the sizes of a head part and its segments/);
   }
   assert.deepEqual(seen, []);
 });

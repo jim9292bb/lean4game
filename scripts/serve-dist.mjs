@@ -2,14 +2,14 @@
 // Transform-free static server for the built game (adapted from qed64's
 // scripts/serve-dist.mjs): bytes served verbatim (no Content-Encoding on the
 // runtime chunks — the worker SHA-verifies them), COOP/COEP on everything
-// (Memory64 + SharedArrayBuffer), SPA fallback to index.html. The compressed
-// copies (infra/site-objects.mjs) are answered as the live Worker answers them,
-// where client/dist holds them: a clone that has only fetched the artifacts
-// plays from the plain ones.
+// (Memory64 + SharedArrayBuffer), SPA fallback to index.html. The gzip runtime
+// (infra/site-objects.mjs) is answered as the live Worker answers it, where
+// client/dist holds it: a clone that has only fetched the artifacts plays from the
+// plain one.
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
-import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, acceptsZstd, isSnapshotPart } from "../infra/site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST } from "../infra/site-objects.mjs";
 
 const DIST = new URL("../client/dist", import.meta.url).pathname;
 const PORT = Number(process.env.PORT) || 3006;
@@ -42,12 +42,7 @@ createServer(async (req, res) => {
   } catch {
     file = join(DIST, "index.html"); // SPA fallback
   }
-  const negotiated = {};
   if (safe === RUNTIME_MANIFEST) file = await gzipManifest() ?? file;
-  if (isSnapshotPart(safe) && await isFile(safe)) {
-    negotiated.Vary = "Accept-Encoding";
-    if (acceptsZstd({ headers: new Headers({ "accept-encoding": req.headers["accept-encoding"] ?? "" }) })) negotiated["Content-Encoding"] = "zstd";
-  }
   try {
     const body = await readFile(file);
     res.writeHead(200, {
@@ -58,7 +53,6 @@ createServer(async (req, res) => {
       "Cross-Origin-Resource-Policy": "cross-origin",
       "Content-Security-Policy": CONTENT_SECURITY_POLICY,
       "Cache-Control": "no-transform",
-      ...negotiated,
     });
     res.end(body);
   } catch {
