@@ -360,7 +360,9 @@ tile is there and its snapshot is not, so it does not start.
 The build fetches the runtime and `lag` from the live site (0.47 GB, verified), makes
 the compressed copies and proves them, builds the client, and puts the gzip runtime
 manifest at the URL a boot reads. What `infra/worker.js` answers is written out in
-`vercel.json`; `infra/vercel.test.mjs` compares the two. It has to be a build from
+`vercel.json`; `infra/vercel.test.mjs` compares the two. The parts go out as
+`application/gzip` because Vercel compresses `application/octet-stream`, and the
+runtime loader refuses a part with a `Content-Encoding`. It has to be a build from
 git: the CLI uploads at most 100 MB on the free plan, and the site is 0.6 GB.
 
 The free plan's 100 GB a month is about 900 first visits. This is not the live site:

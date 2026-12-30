@@ -31,17 +31,10 @@
       ]
     },
     {
-      "source": "/snapshots/(lag\\.[0-9a-f]+\\.snapz)",
+      "source": "/snapshots/(lag\\..*\\.snapz)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
         { "key": "Content-Type", "value": "application/gzip" }
-      ]
-    },
-    {
-      "source": "/snapshots/(lag\\.[0-9a-f]+\\.g[0-9]+-[0-9]+\\.snapz)",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable, no-transform" },
-        { "key": "Content-Type", "value": "application/octet-stream" }
       ]
     }
   ]
