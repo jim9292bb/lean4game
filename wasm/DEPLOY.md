@@ -535,9 +535,9 @@ written out in `vercel.json`, the `Content-Encoding: br` of the brotli files too
 `infra/vercel.test.mjs` compares the two. The parts go out as `application/gzip` because
 Vercel compresses `application/octet-stream`, and a gzip or graph part has to arrive as it
 is stored. It has to be a build from git: the CLI uploads at most 100 MB on the free plan,
-and the site is 0.33 GB.
+and the site is 0.31 GB.
 
-The free plan's 100 GB a month is about 2,000 first visits. This is not the live site:
+The free plan's 100 GB a month is about 2,300 first visits. This is not the live site:
 how Cloudflare caches and sends the same files is not measured here.
 
 ## Adding a game
