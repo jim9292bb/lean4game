@@ -2,8 +2,9 @@
 # The build of the Vercel test site (vercel.json's buildCommand): the Linear Algebra
 # Game alone, every file a static one, no Worker and no R2 (wasm/DEPLOY.md, "A test
 # site on Vercel"). Needs an installed tree (npm ci), about 4 GB of memory and 3 GB
-# of disk. What git does not hold comes from the live site, verified, and the
-# compressed copies are made here from it and proven (compress-artifacts.mjs).
+# of disk. What git does not hold comes from the live site, verified; the trimmed
+# snapshot and the compressed copies are made here from it and proven
+# (trim-snapshots.mjs, compress-artifacts.mjs).
 #
 # The headers and cache rules infra/worker.js sets are vercel.json's here
 # (infra/vercel.test.mjs compares the two).
@@ -11,6 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 GAME=lag
 node scripts/fetch-artifacts.mjs --only "$GAME"
+node scripts/trim-snapshots.mjs --only "$GAME"
 node scripts/compress-artifacts.mjs --only runtime "$GAME"
 npm run build:client
 

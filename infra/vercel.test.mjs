@@ -13,6 +13,7 @@ const headersOf = (path) => Object.fromEntries(config.headers
   .filter((rule) => new RegExp(`^${rule.source}$`).test(path))
   .flatMap((rule) => rule.headers.map((h) => [h.key.toLowerCase(), h.value])));
 
+const LAG = JSON.parse(readFileSync(new URL("../client/public/snapshots/index.json", import.meta.url), "utf8")).snapshots.find((s) => s.name === "lag").url;
 const IMMUTABLE = "public, max-age=31536000, immutable", REVALIDATE = "public, max-age=0, must-revalidate";
 const PATHS = [
   "/", "/index.html", "/sw.js", "/api/games", "/region-codec.wasm", "/snapshot-parts.worker.js", "/workers/lean.worker.js",
@@ -20,7 +21,7 @@ const PATHS = [
   "/data/g/ZRTMRH/LinearAlgebraGame/game.json",
   "/runtime/runtime-manifest.json", "/runtime/chunks/lean.wasm.0c8b8b141637125c3184.gz.part-003",
   "/profiles/index.json", "/snapshots/index.json",
-  "/snapshots/lag.523f6c83e9802d87.snapz", "/snapshots/lag.523f6c83e9802d87.g2-000.snapz",
+  LAG, LAG.replace(/snapz$/, "g2-000.snapz"),
 ];
 
 test("every path is cross-origin isolated, under the Worker's policy", () => {
