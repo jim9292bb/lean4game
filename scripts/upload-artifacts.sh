@@ -3,8 +3,9 @@
 # bucket shared with the QED64 editor: the game snapshots, every .snapz under
 # client/public/snapshots, all digest-named, and the compressed copies
 # scripts/compress-artifacts.mjs made (infra/site-objects.mjs): each snapshot's
-# .g2-NNN.snapz parts beside it, the gzip runtime parts under snapshots/runtime/ (the
-# site's own directory: runtime/ is the release's). The Lean runtime and the core
+# .g3-NNN.snapz parts and .g3-text.*.snapz strings beside it, the gzip and brotli
+# runtime parts under snapshots/runtime/ (the site's own directory: runtime/ is the
+# release's). The Lean runtime and the core
 # pack are NOT ours: they are the lean4 fork's release
 # (wasm/lean4-wasm64-release.json), uploaded once under
 # lean4-wasm64/<release id>/ by the release owner (the fork's
@@ -95,11 +96,11 @@ COMMON=(--checksum --transfers 4 --s3-chunk-size 64M --s3-upload-concurrency 4 "
 # rclone filter semantics (verified with `rclone copy --dry-run` on 1.75):
 # `--include` implies "exclude everything else", so this sends no index and no
 # copy, whatever the local tree holds (QED64's bake writes index.<buildId>.json
-# beside its index; leftovers of the per-runtime copies stay local). The gzip
+# beside its index; leftovers of the per-runtime copies stay local). The runtime's
 # parts go first: small, and what every visitor of the next deploy reads.
 if compgen -G "$PUB/runtime/chunks/*.gz.part-*" >/dev/null; then
-  echo "== gzip runtime parts → $SITE/snapshots/runtime"
-  rclone copy "$PUB/runtime/chunks" "$SITE/snapshots/runtime" --include '*.gz.part-*' "${COMMON[@]}"
+  echo "== compressed runtime parts → $SITE/snapshots/runtime"
+  rclone copy "$PUB/runtime/chunks" "$SITE/snapshots/runtime" --include '*.gz.part-*' --include '*.br.part-*' "${COMMON[@]}"
 fi
 echo "== snapshots ($(du -sh "$PUB/snapshots" | cut -f1), $(find "$PUB/snapshots" -type f -name '*.snapz' | wc -l | tr -d ' ') .snapz) → $SITE/snapshots"
 rclone copy "$PUB/snapshots" "$SITE/snapshots" --include '*.snapz' "${COMMON[@]}"

@@ -61,7 +61,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, runtimePartObject, graphPartsOf } from "../infra/site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, runtimePartObject, runtimePartsOf, graphFilesOf } from "../infra/site-objects.mjs";
 
 export const DEFAULT_ORIGIN = "https://lean4game.fawadworkaddress.workers.dev";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -117,7 +117,7 @@ export function entriesOf(indexFile) {
     }
     let parts;
     try {
-      parts = graphPartsOf(entry).map(({ url, bytes }) => ({ url, size: bytes }));
+      parts = graphFilesOf(entry).map(({ url, bytes }) => ({ url, size: bytes }));
     } catch (e) {
       throw new Refusal(`snapshot ${name} (${entry.url}): its ${e.message}`);
     }
@@ -125,7 +125,7 @@ export function entriesOf(indexFile) {
   });
 }
 
-/** The gzip runtime parts the site must hold, `{ url, size }` with each one's object
+/** The gzip and brotli runtime parts the site must hold, `{ url, size }` with each one's object
  * path, from the gzip manifest under `root`; none when the tree has no such manifest
  * (the Worker then serves the release's). Throws a Refusal on one that does not
  * describe the runtime of the release's manifest. */
@@ -135,7 +135,7 @@ export function gzipPartsOf(root = ROOT) {
   const gzip = readJson(file, "gzip runtime manifest");
   const fault = gzipManifestFault(readJson(path.join(root, MANIFEST), "runtime manifest"), gzip);
   if (fault) throw new Refusal(`${GZIP_MANIFEST} does not describe the runtime of ${MANIFEST}: ${fault}. Run scripts/compress-artifacts.mjs and commit what it writes`);
-  return Object.values(gzip.files).flatMap((f) => f.chunks).map((c) => ({ url: runtimePartObject(c.url), size: c.bytes }));
+  return runtimePartsOf(gzip).map((c) => ({ url: runtimePartObject(c.url), size: c.bytes }));
 }
 
 /** The pairing of the files one deploy carries: the record, the runtime manifest,

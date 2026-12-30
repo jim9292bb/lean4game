@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { RUNTIME_GZIP_MANIFEST, graphPart, graphPartsOf, runtimePartObject } from "./site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, graphFilesOf, graphPart, graphPartsOf, graphText, isBrotli, runtimePartObject } from "./site-objects.mjs";
 import worker, { CONTENT_SECURITY_POLICY, SITE_PREFIX, artifactKey, isImmutable, parseRange, releaseRoutes, resolveRange } from "./worker.js";
 
 const RELEASE = JSON.parse(readFileSync(new URL("../wasm/lean4-wasm64-release.json", import.meta.url), "utf8"));
@@ -744,7 +744,7 @@ test("gzip runtime: a part is the site's object, immutable, and never carries a 
 
 test("graph parts: each is a file under /snapshots/ like the .snapz, immutable, resumable and never with a Content-Encoding", async () => {
   const PART = graphPart(SNAPZ, 7), key = "lean4game" + PART;
-  assert.equal(PART, SNAPZ.replace(/\.snapz$/, ".g2-007.snapz"));
+  assert.equal(PART, SNAPZ.replace(/\.snapz$/, ".g3-007.snapz"));
   const env = { ...makeEnv(), ARTIFACTS: fakeBucket({ [key]: { bytes: BYTES, etag: ETAG, contentType: "application/octet-stream" } }) };
   const response = await call(env, PART, { headers: { "accept-encoding": CHROME } });
   assert.equal(response.status, 200);
@@ -756,6 +756,38 @@ test("graph parts: each is a file under /snapshots/ like the .snapz, immutable, 
   assert.deepEqual(await bodyBytes(response), BYTES);
   assert.deepEqual(env.ARTIFACTS.calls, [{ op: "get", key, range: null }]);
   assert.equal((await call(makeEnv(), PART)).status, 404);
+});
+
+test("brotli: a runtime part and a snapshot's strings say so, are not compressed again, and are otherwise like the others", async () => {
+  const BR_PART = GZ_PART.replace(".gz.", ".br."), TEXT = graphText(SNAPZ, "br"), INIT = globalThis.Response, manual = [];
+  assert.equal(TEXT, SNAPZ.replace(/\.snapz$/, ".g3-text.br.snapz"));
+  const at = { [BR_PART]: "lean4game/snapshots/runtime/lean.wasm.0123456789abcdef0123.br.part-000", [TEXT]: `lean4game${TEXT}` };
+  globalThis.Response = class extends INIT { constructor(body, init) { super(body, init); if (init?.encodeBody) manual.push(init.encodeBody); } };
+  try {
+    for (const [path, key] of Object.entries(at)) {
+      assert.ok(isBrotli(path), path);
+      const env = { ...makeEnv(), ARTIFACTS: fakeBucket({ [key]: { bytes: BYTES, etag: ETAG, contentType: "text/plain" } }) };
+      const response = await call(env, path, { headers: { "accept-encoding": CHROME } });
+      assert.deepEqual([response.status, manual.splice(0)], [200, ["manual"]], path);
+      assert.equal(response.headers.get("content-encoding"), "br");
+      assert.equal(response.headers.get("content-type"), "application/octet-stream");
+      assert.equal(response.headers.get("cache-control"), IMMUTABLE);
+      assertIsolated(response);
+      assert.deepEqual(await bodyBytes(response), BYTES);
+      assert.ok(env.ARTIFACTS.calls.every((c) => c.key === key));
+      const missing = await call(makeEnv(), path);
+      assert.deepEqual([missing.status, missing.headers.get("content-encoding"), missing.headers.get("cache-control")], [404, null, "no-store"], "an error is not brotli");
+    }
+  } finally { globalThis.Response = INIT; }
+  for (const path of [GZ_PART, SNAPZ, graphPart(SNAPZ, 0), graphText(SNAPZ, "gz"), "/runtime/chunks/lean.wasm.0123456789abcdef0123.part-000", "/snapshots/index.json"]) assert.ok(!isBrotli(path), path);
+});
+
+test("graphFilesOf: the parts, then the strings in both encodings; an entry with parts has to have them", () => {
+  const entry = { url: SNAPZ, bytes: 900, graphParts: [3, 20], graphText: { bytes: 50, br: 6, gz: 8 } };
+  assert.deepEqual(graphFilesOf(entry), [...graphPartsOf(entry), { url: graphText(SNAPZ, "br"), bytes: 6 }, { url: graphText(SNAPZ, "gz"), bytes: 8 }]);
+  assert.ok(graphFilesOf(entry).every((f) => isImmutable(f.url) && f.url.endsWith(".snapz")));
+  assert.deepEqual(graphFilesOf({ url: SNAPZ, bytes: 900 }), []);
+  for (const graphText of [undefined, null, {}, { bytes: 50, br: 6 }, { bytes: 50, br: 0, gz: 8 }]) assert.throws(() => graphFilesOf({ ...entry, graphText }), /not the sizes of its strings/);
 });
 
 test("graphPartsOf: an entry's parts in order, none without graphParts, and a list that cannot be one throws", () => {

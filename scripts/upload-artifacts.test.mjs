@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { graphPart } from "../infra/site-objects.mjs";
+import { graphPart, graphText } from "../infra/site-objects.mjs";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -166,17 +166,21 @@ test("the upload sends every .snapz and nothing else: one rclone copy, no index,
 /* The compressed copies scripts/compress-artifacts.mjs makes (infra/site-objects.mjs). */
 const HEX = "0123456789abcdef".repeat(4);
 const GZ_PART = "lean.wasm.0123456789abcdef0123.gz.part-000";
-const GRAPH = [0, 1].map((i) => path.basename(graphPart(SNAPZ[0], i)));
+const BR_PART = GZ_PART.replace(".gz.", ".br.");
+const GRAPH = [...[0, 1].map((i) => graphPart(SNAPZ[0], i)), ...["br", "gz"].map((kind) => graphText(SNAPZ[0], kind))].map((url) => path.basename(url));
 function addCopies() {
   const manifest = (extra, file) => json({ buildId: NEW, ...extra, files: { "lean.wasm": { bytes: 5, sha256: HEX, ...file } } });
   write(repo, "client/public/runtime/runtime-manifest.json", manifest({}, { chunks: [{ url: "/runtime/chunks/lean.wasm.0123456789abcdef.part-000" }] }));
-  write(repo, "client/public/runtime/runtime-manifest.gzip.json", manifest({ schema: "org.lean-browser64.runtime/v2" }, { encoding: "gzip", chunks: [{ url: `/runtime/chunks/${GZ_PART}`, bytes: 4, sha256: HEX, decodedBytes: 5 }] }));
+  write(repo, "client/public/runtime/runtime-manifest.gzip.json", manifest({ schema: "org.lean-browser64.runtime/v2" }, { encoding: "gzip", chunks: [{ url: `/runtime/chunks/${GZ_PART}`, bytes: 4, sha256: HEX, decodedBytes: 5, brotli: { url: `/runtime/chunks/${BR_PART}`, bytes: 2, decodedSha256: HEX } }] }));
   write(repo, `client/public/runtime/chunks/${GZ_PART}`, "gzip");
+  write(repo, `client/public/runtime/chunks/${BR_PART}`, "br");
   const index = JSON.parse(fs.readFileSync(pub("snapshots/index.json"), "utf8"));
-  Object.assign(index.snapshots[0], { bytes: 9, graphParts: [4, 5] });
+  Object.assign(index.snapshots[0], { bytes: 9, graphParts: [4, 5], graphText: { bytes: 9, br: 3, gz: 6 } });
   write(repo, "client/public/snapshots/index.json", json(index));
   write(repo, `client/public/snapshots/${GRAPH[0]}`, "head");
   write(repo, `client/public/snapshots/${GRAPH[1]}`, "graph");
+  write(repo, `client/public/snapshots/${GRAPH[2]}`, "str");
+  write(repo, `client/public/snapshots/${GRAPH[3]}`, "string");
 }
 
 test("compressed copies: the gzip runtime parts go under the site's snapshots/runtime/, the graph parts beside their .snapz; the release's prefix is never written", () => {
@@ -184,20 +188,23 @@ test("compressed copies: the gzip runtime parts go under the site's snapshots/ru
   const r = run();
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.writes, [
-    `PUT ${SITE}/snapshots/runtime/${GZ_PART} <- client/public/runtime/chunks/${GZ_PART}`,
+    ...[BR_PART, GZ_PART].map((f) => `PUT ${SITE}/snapshots/runtime/${f} <- client/public/runtime/chunks/${f}`),
     ...GRAPH.map((f) => `PUT ${SITE}/snapshots/${f} <- client/public/snapshots/${f}`),
     `PUT ${SITE}/snapshots/${SNAPZ[0]} <- client/public/snapshots/${SNAPZ[0]}`,
     `PUT ${SITE}/snapshots/${SNAPZ[1]} <- client/public/snapshots/${SNAPZ[1]}`,
   ]);
-  assert.match(r.stdout, /^preflight ok: .* 2 snapshots, 3 compressed parts \(8 files\)$/m);
+  assert.match(r.stdout, /^preflight ok: .* 2 snapshots, 6 compressed parts \(11 files\)$/m);
   assert.match(r.stdout, /^preflight note: no graph copy of rag: served as gzip/m);
 });
 
 test("compressed copies: one that is missing, of another size or of another runtime refuses before any rclone call, naming the script", () => {
   for (const [name, mutate, message] of [
     ["a gzip part missing", () => fs.rmSync(pub(`runtime/chunks/${GZ_PART}`)), /^MISSING: client\/public\/runtime\/chunks\/lean\.wasm\..*\.gz\.part-000 — run scripts\/compress-artifacts\.mjs$/m],
-    ["a graph part missing", () => fs.rmSync(pub(`snapshots/${GRAPH[1]}`)), /^MISSING: .*nng4\.0123456789abcdef\.g2-001\.snapz — run/m],
-    ["a graph part cut short", () => fs.writeFileSync(pub(`snapshots/${GRAPH[1]}`), "gra"), /^3 bytes, not 5: .*\.g2-001\.snapz — run/m],
+    ["its brotli twin missing", () => fs.rmSync(pub(`runtime/chunks/${BR_PART}`)), /^MISSING: client\/public\/runtime\/chunks\/lean\.wasm\..*\.br\.part-000 — run/m],
+    ["the strings missing", () => fs.rmSync(pub(`snapshots/${GRAPH[2]}`)), /^MISSING: .*nng4\.0123456789abcdef\.g3-text\.br\.snapz — run/m],
+    ["the strings not in the index", () => { const index = JSON.parse(fs.readFileSync(pub("snapshots/index.json"), "utf8")); delete index.snapshots[0].graphText; fs.writeFileSync(pub("snapshots/index.json"), json(index)); }, /its graphText is undefined, not the sizes of its strings.* — run/],
+    ["a graph part missing", () => fs.rmSync(pub(`snapshots/${GRAPH[1]}`)), /^MISSING: .*nng4\.0123456789abcdef\.g3-001\.snapz — run/m],
+    ["a graph part cut short", () => fs.writeFileSync(pub(`snapshots/${GRAPH[1]}`), "gra"), /^3 bytes, not 5: .*\.g3-001\.snapz — run/m],
     ["a head part alone in the index", () => { const index = JSON.parse(fs.readFileSync(pub("snapshots/index.json"), "utf8")); index.snapshots[0].graphParts.pop(); fs.writeFileSync(pub("snapshots/index.json"), json(index)); }, /its graphParts is \[4\], not the sizes of a head part .* — run/],
     ["a gzip manifest of another runtime", () => fs.writeFileSync(pub("runtime/runtime-manifest.gzip.json"), fs.readFileSync(pub("runtime/runtime-manifest.gzip.json"), "utf8").replace(NEW, OLD)), /runtime-manifest\.gzip\.json: it describes runtime wasm64-d77d34b97592d014, .* — run/],
   ]) {

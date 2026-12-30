@@ -20,7 +20,12 @@
           "url": "/runtime/chunks/lean.js.c040934f5845df415b68.gz.part-000",
           "bytes": 30935,
           "sha256": "c040934f5845df415b68acddc5bf704e759810a906875a991020309aa00984e2",
-          "decodedBytes": 117883
+          "decodedBytes": 117883,
+          "brotli": {
+            "url": "/runtime/chunks/lean.js.966f9e63749d643e2c0f.br.part-000",
+            "bytes": 26900,
+            "decodedSha256": "cfeb0559458e389632b8909121e4d8abe0444234778f4a0fbdfa35001696e890"
+          }
         }
       ]
     },
@@ -33,43 +38,78 @@
           "url": "/runtime/chunks/lean.wasm.6a63768c3cfb9f102552.gz.part-000",
           "bytes": 3017802,
           "sha256": "6a63768c3cfb9f10255203e2605bfbaf2bcadff92e3648478fd1be7be77e0f61",
-          "decodedBytes": 16777216
+          "decodedBytes": 16777216,
+          "brotli": {
+            "url": "/runtime/chunks/lean.wasm.5522c87259cc86687b4c.br.part-000",
+            "bytes": 1582675,
+            "decodedSha256": "594c0aaecabb1a1f4b5b18a83a210a2fb137494f89ebeff134e62c7212185268"
+          }
         },
         {
           "url": "/runtime/chunks/lean.wasm.756bb45c81b99550d759.gz.part-001",
           "bytes": 2604350,
           "sha256": "756bb45c81b99550d759c0157d860bb32cb855304fd2f67e39f5f64c6f2174c6",
-          "decodedBytes": 16777216
+          "decodedBytes": 16777216,
+          "brotli": {
+            "url": "/runtime/chunks/lean.wasm.46318e55d739580dd0c4.br.part-001",
+            "bytes": 1478453,
+            "decodedSha256": "8e17f01d51f2822549900c578e65ac617d325979a1c0ad2e847f453f27a3632a"
+          }
         },
         {
           "url": "/runtime/chunks/lean.wasm.bbe8c48bee9f4c5e0712.gz.part-002",
           "bytes": 2558118,
           "sha256": "bbe8c48bee9f4c5e0712040a8abd4b1c597b044c14f909cb744eeeb4d0f8dc84",
-          "decodedBytes": 16777216
+          "decodedBytes": 16777216,
+          "brotli": {
+            "url": "/runtime/chunks/lean.wasm.457e1678f7317f420a0e.br.part-002",
+            "bytes": 1451157,
+            "decodedSha256": "2f1bd1319cab0252fdd19135d0d7bca6ac76f0852cddf14e2411e544c9ec040b"
+          }
         },
         {
           "url": "/runtime/chunks/lean.wasm.0c8b8b141637125c3184.gz.part-003",
           "bytes": 2387459,
           "sha256": "0c8b8b141637125c3184434805c75a7e0a94226b8171ea2af33e3e78fa579944",
-          "decodedBytes": 16777216
+          "decodedBytes": 16777216,
+          "brotli": {
+            "url": "/runtime/chunks/lean.wasm.12a5bd9ea70104224a26.br.part-003",
+            "bytes": 1373039,
+            "decodedSha256": "dbe33003e2c9f54ff37dd37ab3846be56e3cf7aebe6ef7ed95320b6afbfa8050"
+          }
         },
         {
           "url": "/runtime/chunks/lean.wasm.3a9ef9ce8bc617bea541.gz.part-004",
           "bytes": 2258745,
           "sha256": "3a9ef9ce8bc617bea54121a97656840eec889c28737799291fced560d908659c",
-          "decodedBytes": 16777216
+          "decodedBytes": 16777216,
+          "brotli": {
+            "url": "/runtime/chunks/lean.wasm.61afd202606b0fe917b6.br.part-004",
+            "bytes": 1262893,
+            "decodedSha256": "4b34faf0191e641c15181aa5f34cb82cbd30743d93a77602aad6a6f4827b63f5"
+          }
         },
         {
           "url": "/runtime/chunks/lean.wasm.3cb019dd90cfd0ee3ce6.gz.part-005",
           "bytes": 2729326,
           "sha256": "3cb019dd90cfd0ee3ce6570635f675344671d3018fb58552a4ffd302b2c1760d",
-          "decodedBytes": 16777216
+          "decodedBytes": 16777216,
+          "brotli": {
+            "url": "/runtime/chunks/lean.wasm.76b74b316f890bfa20c5.br.part-005",
+            "bytes": 1651908,
+            "decodedSha256": "b8fb7064cbbe2b3a35f62dc3d20198c8d306b4e5b25b5a2261b6981c140ad5bd"
+          }
         },
         {
           "url": "/runtime/chunks/lean.wasm.df461679e2bdbac10dc7.gz.part-006",
           "bytes": 1677896,
           "sha256": "df461679e2bdbac10dc7e13445abc6f9b212189d1715580dc3939abc1e234a4d",
-          "decodedBytes": 8764221
+          "decodedBytes": 8764221,
+          "brotli": {
+            "url": "/runtime/chunks/lean.wasm.67b2e75d4e57c37ec58d.br.part-006",
+            "bytes": 1162101,
+            "decodedSha256": "5fe9a8c1590d20733bd02b74107f6ff750f66f9fcd227fcb98ca33770c21c068"
+          }
         }
       ]
     }

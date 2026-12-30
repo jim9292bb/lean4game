@@ -31,7 +31,7 @@ library's rules (a re-cut `-r<N>` id is accepted).
 |---|---|---|
 | App shell (`client/dist` minus artifact dirs) and the site's two indexes (`/snapshots/index.json`, `/profiles/index.json`) | Workers static assets, `wasm/out/deploy` | ~127 MB, ~2,200 files, largest 22.9 MiB (cap 25 MiB) |
 | Lean runtime chunks, Lean core pack (`/runtime/*`, `/profiles/*`) | R2 bucket `qed64-artifacts`, prefix `lean4-wasm64/<release id>/`: the lean4 fork's toolchain release, shared with the QED64 editor and the widgets showcase, uploaded once by the release owner | runtime 110 MB, core pack 120 MB (Lean 4.36) |
-| Compressed copies of the two downloads ("Compressed copies" below) | the gzip runtime manifest in the deploy; its parts and the snapshots' graph parts in R2, prefix `lean4game/snapshots/` | runtime 17 MB; `lag` 61 MB for its 270 MB |
+| Compressed copies of the two downloads ("Compressed copies" below) | the gzip runtime manifest in the deploy; its parts and the snapshots' graph parts in R2, prefix `lean4game/snapshots/` | runtime 10 MB (brotli; 17 MB more in gzip); `lag` 58 MB for its 270 MB |
 | Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.3 GB on the wire at Lean 4.36, `lag` trimmed ("Trimmed snapshots" below; each game is downloaded only when first played) |
 
 Two owners, two prefixes (the release's hosting rules,
@@ -57,22 +57,31 @@ with are the same, checked by the same digests and sizes. Every copy is optional
 
 | | As published | The site's copy | Named by |
 |---|---|---|---|
-| Runtime (`lean.js`, `lean.wasm`) | 110 MB, plain 16 MiB parts, the release's | 17 MB, the same slices as gzip members | `client/public/runtime/runtime-manifest.gzip.json` (runtime/v2, tracked, in the deploy) |
-| A game's snapshot | `<name>.<digest>.snapz`, gzip | under a quarter of that: the object graph itself, about 40 MB of the region per part (`wasm/region-codec`) | `graphParts` in its entry of the tracked `client/public/snapshots/index.json` |
+| Runtime (`lean.js`, `lean.wasm`) | 110 MB, plain 16 MiB parts, the release's | 10 MB, the same slices in brotli; and as gzip members, 17 MB | `client/public/runtime/runtime-manifest.gzip.json` (runtime/v2, tracked, in the deploy) |
+| A game's snapshot | `<name>.<digest>.snapz`, gzip | under a quarter of that: the object graph itself, about 40 MB of the region per part, and its strings as one text (`wasm/region-codec`) | `graphParts` and `graphText` in its entry of the tracked `client/public/snapshots/index.json` |
 
 - **The runtime.** The Worker answers `/runtime/runtime-manifest.json` with the
   deploy's gzip manifest when there is one, else with the release's. The parts are
   `/runtime/chunks/<file>.<digest>.gz.part-NNN`, stored at
-  `lean4game/snapshots/runtime/` because `/runtime/*` belongs to the release. The
-  release's manifest file, its plain parts and `scripts/fetch-artifacts.mjs` are
-  as before.
+  `lean4game/snapshots/runtime/` because `/runtime/*` belongs to the release. Each has
+  a `.br.part-NNN` twin (next point), named by its `brotli` field: that is what the page
+  reads (`client/src/wasm/runtime-brotli.ts`), and qed64's worker verifies the decoded
+  slice. The gzip ones are for a page from before, and for a server that loses the header
+  (`scripts/lean-worker-fetch.js`). The release's manifest file, its plain parts and
+  `scripts/fetch-artifacts.mjs` are as before.
+- **Brotli.** A page cannot decode it by script; the browser does, where the response says
+  `Content-Encoding: br`. So the objects are stored compressed and the server has to say
+  it for exactly `/runtime/chunks/*.br.part-NNN` and `/snapshots/*.g3-text.br.snapz`
+  (`isBrotli` in `infra/site-objects.mjs`): `infra/worker.js` does, with
+  `encodeBody: "manual"`, and so does `scripts/serve-dist.mjs`. Another host needs the
+  same rule. Without it everything works from the gzip twins, at 9 MB more.
 - **The snapshots.** A `.snapz` is a memory image: for `lag`, tens of millions of objects and the
   pointers between them. gzip sees bytes; `wasm/region-codec` walks the objects in the
   order the compactor wrote them, predicts what each points to, and leaves out the
   hashes Lean can compute (`wasm/region-codec/README.md`). The page reads
-  `<name>.<digest>.g2-NNN.snapz` through `client/public/snapshot-parts.worker.js`,
-  which wraps qed64's prefetch worker and decodes on up to six threads while the parts
-  arrive. The region it stores is the same but for its base: the pointers are for the
+  `<name>.<digest>.g3-NNN.snapz` and `.g3-text.br.snapz` through `client/public/snapshot-parts.worker.js`,
+  which wraps qed64's prefetch worker and decodes on up to eight threads, each part while
+  it arrives. The region it stores is the same but for its base: the pointers are for the
   address the checker loads it at (next point). Every segment carries a checksum, and the
   script decodes what it made, moves it back and compares it with the `.snapz` byte for
   byte before it keeps it.
@@ -90,13 +99,24 @@ with are the same, checked by the same digests and sizes. Every copy is optional
   start: its pointers are for another base), and what the checker streams
   without OPFS. A region the codec does not know (a new Lean's layout) gets no parts, and
   the script says so.
-- **What it costs.** Decoding takes about 13 s of one 2.1 GHz server core for `lag`, 4 s on
-  three, and the memory of the region and an eighth more until it is stored; the checker
-  loads the region only after that. The browser's peak was 2.6 GB, 2.2 GB with the `.snapz`.
+- **The first visit.** The page's first checker does not wait for the store: it copies the
+  region from the memory it is decoded into, while it is decoded
+  (`client/src/wasm/snapshot-parts.ts`, `scripts/lean-worker-fetch.js`), and the region is
+  stored after that, for the next visit. The same worker loads the runtime, before the
+  region. Both start with the page (`client/src/entry.ts`), behind the page's own files.
+  A reload before the region is stored (some seconds after the goal shows) decodes it
+  again, from the HTTP cache. For `lag` the goal shows after 13 s at 50 Mbit/s and 8 s at
+  100, on four server cores; it was 17 s and 11 s when the checker waited for the store,
+  the runtime was gzip and both began with the boot.
+- **What it costs.** Decoding takes about 10 s of one 2.1 GHz server core for `lag`, 2.5 s on
+  four, and the memory of the region and an eighth more. On a first visit the browser's
+  peak is about 3.5 GB, for some seconds, and it frees the decoder's gigabyte some 15 s
+  after that. A device that reports less than 8 GB (`navigator.deviceMemory`) stores the
+  region first and then loads it, which peaks at 2.2 GB.
 - **Why parts.** They decode side by side, and a cut costs only the parts under way, 2 to
   6 MB each: a reload finds the others in the HTTP cache.
 - **Another format, or another address.** Raise `FORMAT` in `region-codec.c` and `GRAPH_FORMAT` in
-  `infra/site-objects.mjs`, and the `g2` in the page's worker: parts are cached for a year
+  `infra/site-objects.mjs`, and the `g3` in the page's worker: parts are cached for a year
   under their names.
 - **Why the names end in `.snapz`.** Every service worker of this site, installed
   ones too, leaves those requests to the network. Any other name it would cache a
@@ -104,7 +124,7 @@ with are the same, checked by the same digests and sizes. Every copy is optional
 
 A visitor who already has the snapshot downloads nothing again: the OPFS key comes
 from the `.snapz`'s digest. The runtime's parts have new names, so a returning visitor
-fetches those 17 MB once.
+fetches those 10 MB once.
 
 ### Trimmed snapshots
 
@@ -126,7 +146,7 @@ safe. In short:
 |---|---|---|
 | Region (unpacked, in browser storage and in memory) | 1,229 MB | 899 MB |
 | `.snapz` | 357 MB | 270 MB |
-| Graph parts (what a first visit downloads) | 85 MB | 61 MB |
+| Graph parts (what a first visit downloads; 58 MB with the strings apart) | 85 MB | 61 MB |
 | First visit until the goal shows, 50 Mbit/s | 20.9 s | 17.4 s |
 | The same at 100 Mbit/s | 13.5 s | 11.4 s |
 
@@ -201,7 +221,7 @@ inert in R2 until the deploy of the index that names it.
    Then, after a new release or a rebake, `node scripts/trim-snapshots.mjs` ("Trimmed
    snapshots" above) and `node scripts/compress-artifacts.mjs` (the
    bundle lane runs both): the second writes the compressed copies, the gzip manifest and
-   `graphParts`; commit the two tracked files with the index. Half a minute each for the
+   `graphParts`; commit the two tracked files with the index. A minute or two each for the
    largest snapshot on four cores, in about 4 GB of memory; parts that still prove right
    are kept.
 1. `scripts/upload-artifacts.sh` — **before the push**. Preflights
@@ -210,7 +230,7 @@ inert in R2 until the deploy of the index that names it.
    that the served runtime is the release record's and that R2's
    `lean4-wasm64/<release id>/release.json` is byte-identical to
    `wasm/lean4-wasm64-release.json` (else it prints the release upload and
-   stops), then `rclone copy` (never sync) of the gzip runtime parts into
+   stops), then `rclone copy` (never sync) of the gzip and brotli runtime parts into
    `lean4game/snapshots/runtime/` and of every `.snapz`, the graph parts among them,
    into `lean4game/snapshots/`, and nothing else: no index. Needs the
    `qed64-r2` rclone remote (R2 API token scoped to the bucket, see the
@@ -501,9 +521,10 @@ immutable prefix.
 - `curl -s …/snapshots/index.json | cmp - client/public/snapshots/index.json`
   from the deployed commit → no output (the deploy's index, not R2's), and
   `curl -sI` of it → `must-revalidate`.
-- `curl -s -o /dev/null -D - …/snapshots/<name>.<digest>.g2-000.snapz` → 200,
+- `curl -s -o /dev/null -D - …/snapshots/<name>.<digest>.g3-000.snapz` → 200,
   `content-length` the first number of the entry's `graphParts`, no `content-encoding`;
-  a gzip runtime part neither.
+  a gzip runtime part neither. With `-H 'Accept-Encoding: br'`, `….g3-text.br.snapz` and
+  a `.br.part-NNN` → `content-encoding: br`.
 - Open `/#/g/hhu-adam/NNG4/world/Tutorial/level/1`: first visit downloads
   the runtime plus the game's snapshot (the loading pane shows the phases),
   later visits boot in ~10–20 s. The headless check for every listed game

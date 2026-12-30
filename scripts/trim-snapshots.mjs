@@ -89,8 +89,8 @@ async function trim(name) {
 
   const now = readJson(INDEX), i = now.snapshots.findIndex((s) => s.name === name && s.digest === e.digest);
   if (i < 0) throw new Error(`the index no longer names ${e.url}`);
-  const { graphParts, region: _, baked: __, ...rest } = now.snapshots[i], same = rest.digest === entry.digest;
-  now.snapshots[i] = { ...rest, url, digest: entry.digest, bytes: entry.bytes, transfer: entry.transfer, region: digest, baked, ...(same && graphParts ? { graphParts } : {}) };
+  const { graphParts, graphText, region: _, baked: __, ...rest } = now.snapshots[i], same = rest.digest === entry.digest;
+  now.snapshots[i] = { ...rest, url, digest: entry.digest, bytes: entry.bytes, transfer: entry.transfer, region: digest, baked, ...(same && graphParts ? { graphParts, graphText } : {}) };
   fs.writeFileSync(`${at(INDEX)}.partial`, `${JSON.stringify(now, null, 1)}\n`);
   fs.renameSync(`${at(INDEX)}.partial`, at(INDEX));
   if (source !== kept) { fs.mkdirSync(bakedDir, { recursive: true }); fs.renameSync(source, kept); }

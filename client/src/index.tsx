@@ -10,7 +10,7 @@ import { useAtom } from 'jotai'
 import { gameIdAtom, hashSegmentsAtom, levelIdAtom, pathSegmentsAtom, redirectAtom, worldIdAtom } from './store/location-atoms'
 import { ErrorBoundary } from './error/ErrorBoundary'
 import { NotFound } from './error/NotFound'
-import { gameKnown, gameKnownCheck } from './wasm/games-api'
+import { gameKnown, gameKnownCheck, routedGameId } from './wasm/games-api'
 import { CircularProgress } from '@mui/material'
 import { scheduleServiceWorkerRegistration } from './wasm/sw-client'
 import { leanDownloadInFlight } from './wasm/game-boot'
@@ -46,11 +46,10 @@ function useGameKnown(gameId: string | null | undefined): boolean | undefined {
 // load and fills the rest of the shell while no Prepare downloads
 // (wasm/sw-client.ts).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    // The same two route shapes game-boot's currentGameId reads.
-    const gameRoute = /#\/g\/[^/]+\/[^/]+/.test(window.location.hash) || window.location.pathname.split('/').filter(Boolean).length >= 2
-    scheduleServiceWorkerRegistration({ deferForBoot: gameRoute, busy: leanDownloadInFlight })
-  })
+  const schedule = () => scheduleServiceWorkerRegistration({ deferForBoot: routedGameId() !== null, busy: leanDownloadInFlight })
+  // This module is imported by the page's script (entry.ts), so `load` may be over.
+  if (document.readyState === 'complete') schedule()
+  else window.addEventListener('load', schedule)
 }
 
 function Router() {

@@ -20,7 +20,7 @@ the one that deploys.
 - **The host only serves files.** A Cloudflare Worker and R2 serve the page and
   its downloads and answer only `GET` and `HEAD`. No Lean process runs there.
 - **The first visit downloads, later visits start in seconds.** The checker is
-  17 MB, once. Each game's environment is a further 61-357 MB, which unpacks to
+  10 MB, once. Each game's environment is a further 58-357 MB, which unpacks to
   0.55-1.23 GB and stays in browser storage. A level you have played reloads with
   the network off.
 - **What you need.** A recent desktop Chrome or Edge and a few GB of free memory.

@@ -3,7 +3,7 @@
 // Used by scripts/upload-artifacts.sh; run alone to check a staged tree:
 //   node scripts/preflight-artifacts.mjs [client/public]
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, graphPartsOf } from "../infra/site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, gzipManifestFault, graphFilesOf, runtimePartsOf } from "../infra/site-objects.mjs";
 const pub = process.argv[2] ?? "client/public";
 const read = (p) => JSON.parse(readFileSync(pub + p, "utf8"));
 let bad = false, files = 0;
@@ -25,7 +25,7 @@ if (existsSync(pub + RUNTIME_GZIP_MANIFEST)) {
   const gz = read(RUNTIME_GZIP_MANIFEST);
   const fault = gzipManifestFault(rt, gz);
   if (fault) { console.error(`${pub}${RUNTIME_GZIP_MANIFEST}: ${fault} — run scripts/compress-artifacts.mjs`); bad = true; }
-  else for (const f of Object.values(gz.files)) for (const c of f.chunks) needCopy(c.url, c.bytes);
+  else for (const c of runtimePartsOf(gz)) needCopy(c.url, c.bytes);
 }
 const pi = read("/profiles/index.json");
 if (pi.runtime?.buildId && pi.runtime.buildId !== rt.buildId) { console.error(`profile index runtime ${pi.runtime.buildId} != manifest ${rt.buildId}`); bad = true; }
@@ -39,7 +39,7 @@ const sn = read("/snapshots/index.json");
 for (const s of sn.snapshots ?? []) {
   need(s.url);
   if (s.baked && !existsSync(pub + s.url)) console.error(`  (trimmed from ${s.baked.url}: scripts/trim-snapshots.mjs makes it)`);
-  try { for (const part of graphPartsOf(s)) needCopy(part.url, part.bytes); }
+  try { for (const part of graphFilesOf(s)) needCopy(part.url, part.bytes); }
   catch (e) { console.error(`snapshot ${s.url}: its ${e.message} — run scripts/compress-artifacts.mjs`); bad = true; }
   if (s.runtime && s.runtime !== rt.buildId) { console.error(`snapshot ${s.url} paired to ${s.runtime}, manifest is ${rt.buildId}`); bad = true; }
 }

@@ -20,7 +20,7 @@ typedef unsigned short u16;
 typedef unsigned char u8;
 #include <wasm_simd128.h>
 
-#define FORMAT 2
+#define FORMAT 3
 #define AI static inline __attribute__((always_inline))
 #define API(name) __attribute__((export_name(#name)))
 #define likely(x) __builtin_expect(!!(x), 1)
@@ -52,7 +52,7 @@ typedef struct { u8 tag, other; u16 cs; u32 slots, raw, rawBytes, base, total; u
 #define FAR (1ull << 40)
 /* An object the walk is inside of. `from`: the slots before it were an earlier segment's. */
 typedef struct { u32 kind, slots, next, from, first, role, strong, weak, prev, spine; u64 at; } Frame;
-typedef struct { u64 at, sum; u32 objects, frames, nframes, pad; } Segment; /* frames: an offset from the Head */
+typedef struct { u64 at, sum; u32 objects, frames, nframes, text; } Segment; /* frames: an offset from the Head; text: how long its strings are together */
 typedef struct { /* what every segment's coder reads: the head part, unpacked */
   u64 base, home, bytes, end; /* home: the region's base. base: the one of the words in memory, home or, until finish(), FAR */ u32 headerAt, nk, app, nseg, closures, closuresSeen, maxDepth, maxSlots, maxApps, objects, tailLen, listed;
   Kind K[MAXK + 1]; u16 byHeader[1 << 12]; u8 tailBytes[1 << 16];
@@ -147,7 +147,7 @@ typedef struct { u32 id[3], meta; } Recent; /* a context's last three answers; m
 typedef struct { u32 strong, weak; } AppInfo;
 typedef struct {
   u16 P[1 << PB][16] __attribute__((aligned(16))); Recent C[1 << CB]; u32 U[1 << UB][4], LL[1 << 12], MK[1 << 12], FK[1 << 14];
-  u64 x; const u8*in,*inEnd; const u8*rin,*rinEnd; u64 rb; int rn; u32*ops; u32 nops, maxOps; u8*rout,*routEnd;
+  u64 x; const u8*in,*inEnd,*partEnd; const u32*here; const u8*part; const u8*rin,*rinEnd; u64 rb; int rn; u32*ops; u32 nops, maxOps; u8*rout,*routEnd;
   u32*ex; u32 nex, iex; u32 cur[MAXK + 1], start[MAXK + 1]; Frame*st; u64*slots; AppInfo*apps; u32 sp, sn, done; u64 out;
 } Work;
 
@@ -156,6 +156,13 @@ AI u32 h3(u32 a, u32 b, u32 c) { return h2(h2(a, b), c); }
 static const u16 IDX[16] __attribute__((aligned(16))) = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 static const u16 FLOOR[16] __attribute__((aligned(16))) = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120 };
 static const u8 RATE[32] = { 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6 };
+/* A part is decoded while it arrives: `here` counts its bytes so far (0: all of them are
+ * there). The decoder runs on until it needs one that is not, and waits for it. */
+static __attribute__((noinline)) void await_part(Work*s, const u8*until) {
+  NEED(until <= s->partEnd); u32 n = (u32)(s->partEnd - s->part);
+  if (s->here) while (s->part + (n = __atomic_load_n(s->here, __ATOMIC_SEQ_CST)) < until) __builtin_wasm_memory_atomic_wait32((int*)s->here, (int)n, -1);
+  s->inEnd = until + ((s->part + n - until) & ~3);
+}
 AI void adapt(u16*l, v128_t a, v128_t b, v128_t ta, v128_t tb, u32 most) {
   u32 n = l[0] & 31, r = RATE[n]; if (r > most) r = most;
   wasm_v128_store(l, wasm_i16x8_add(a, wasm_i16x8_shr(wasm_i16x8_sub(ta, a), r)));
@@ -176,7 +183,7 @@ AI u32 sym(Work*s, u32 h, u32 g, u32 v, const int enc) {
     u32 m = wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_gt(x, t), wasm_i16x8_gt(y, t)));
     v = __builtin_ctz((m & 0xfffe) | 0x10000) - 1;
     u32 lo = cum[v]; u64 z = (u64)(cum[v + 1] - lo) * (s->x >> 15) + slot - lo;
-    if (z < 1ull << 31) { NEED(s->in < s->inEnd); z = z << 32 | rd32(s->in); s->in += 4; }
+    if (z < 1ull << 31) { if (unlikely(s->in >= s->inEnd)) await_part(s, s->in + 4); z = z << 32 | rd32(s->in); s->in += 4; }
     s->x = z;
   }
   v128_t t = wasm_i16x8_splat((short)v), top = wasm_i16x8_splat(32767);
@@ -303,12 +310,8 @@ AI void walk(Head*g, Work*s, u8*R, u32*addr, u64 limit, u32 until, const int enc
       NEED(len <= limit && total <= limit && out + at + total <= limit && (tag == SARRAY || len > 0));
       size = (at + total + 7) & ~7ull; u8*c = q + at;
       if (!enc) { wr64(q + 8, len); wr64(q + 16, len); if (total) wr64(q + size - 8, 0); }
-      if (tag == STRING) {
-        u32 a = 0, wh = 0; u64 chars = 0;
-        for (u64 i = 0; i + 1 < len; i++) { u32 x = byte(s, h2(a & 0xffffff, 131), h3(a & 0xff, wh, 132), enc ? c[i] : 0, enc); if (!enc) c[i] = x; a = a << 8 | x; wh = (x | 32) >= 'a' && (x | 32) <= 'z' ? h2(wh, x) : 0; chars += (x & 0xc0) != 0x80; }
-        if (!enc) { c[len - 1] = 0; wr64(q + 24, chars); }
-        sum = number * 2;
-      } else for (u64 i = 0; i < total; i++) { u32 x = byte(s, h2(k, 141), h2(k, 142), enc ? c[i] : 0, enc); if (!enc) c[i] = x; }
+      if (tag == STRING) sum = number * 2; /* finish() has its bytes: they come beside the segments */
+      else for (u64 i = 0; i < total; i++) { u32 x = byte(s, h2(k, 141), h2(k, 142), enc ? c[i] : 0, enc); if (!enc) c[i] = x; }
     } else {
       u32 form = K->form, off = 0;
       if (enc) { if (K->raw >= 8 && tag <= CTOR_MAX) { u32 y = form_of(g, R, q, K); if (y != form) { s->ex[s->nex++] = done; s->ex[s->nex++] = form = y; } } }
@@ -399,6 +402,7 @@ API(read_head) u32 read_head(Head*g, u32 room, const u8*p, u32 len) {
   for (u32 k = 0; k < g->nk; k++) curs(g, 0)[k] = g->K[k].base;
   for (u32 i = 0; i <= g->nseg; i++) {
     Segment*S = segs(g) + i; at += get(&in) * 8; S->at = at; NEED(at <= g->end); S->sum = rd64(take(&in, 8)); S->objects = (u32)get(&in);
+    S->text = (u32)get(&in);
     if (i) for (u32 k = 1; k < g->nk; k++) { u32 n = (u32)get(&in); curs(g, i)[k] = curs(g, i - 1)[k] + n; if (k == g->app && n > g->maxApps) g->maxApps = n; }
     S->nframes = (u32)get(&in); S->frames = used; NEED(S->nframes <= g->maxDepth && used + (u64)S->nframes * sizeof(Frame) <= room);
     for (u32 j = 0; j < S->nframes; j++) { Frame*f = (Frame*)((u8*)g + used) + j; f->kind = (u32)get(&in); NEED(f->kind < g->nk); f->slots = g->K[f->kind].tag == ARRAY ? (u32)get(&in) : g->K[f->kind].slots; f->next = (u32)get(&in); f->from = (u32)get(&in); NEED(f->next <= f->slots && f->from <= f->next); f->at = get(&in) * 8; NEED(f->at + slots_at(g->K[f->kind].tag) + 8ull * f->slots <= g->end); }
@@ -414,16 +418,21 @@ API(write_header) void write_header(Head*g, u8*R, const u8*head) { __builtin_mem
 API(segments) u32 segments(Head*g) { return g->nseg; }
 API(objects) u32 objects(Head*g) { return g->objects; }
 API(segment_at) u32 segment_at(Head*g, u32 seg) { return (u32)segs(g)[seg].at; }
+API(text_bytes) u32 text_bytes(Head*g, u32 seg) { return segs(g)[seg].text; }
 
 /* A segment's objects, at their places in the region: decode_begin, then decode_step until
  * it answers 0. In steps, because an engine replaces a function by its optimized code
- * between calls, not within one. */
-API(decode_begin) void decode_begin(Head*g, Work*s, u32 seg, const u8*p, u32 len) {
-  begin(g, s, seg); In in = { p, p + len }; const Segment*S = segs(g) + seg;
-  u32 nex = (u32)get(&in), ans = (u32)get(&in), done = 0; NEED(nex <= S->objects);
+ * between calls, not within one. The part is the `len` bytes at p: a word that says how many
+ * come before the code words; the exceptions; the unpredicted bits; the coder's state; the
+ * code words, in the order they are read. `room`: for the exceptions, behind the Work. */
+API(decode_begin) void decode_begin(Head*g, Work*s, u32 seg, const u8*p, u32 len, const u32*here, u32 room) {
+  begin(g, s, seg); const Segment*S = segs(g) + seg;
+  s->part = p; s->partEnd = p + len; s->here = here; NEED(len >= 13); await_part(s, p + 4);
+  const u32 front = rd32(p); NEED(front >= 13 && front <= len && !((len - front) & 3)); await_part(s, p + front);
+  In in = { p + 4, p + front - 8 }; u32 nex = (u32)get(&in), done = 0; NEED(nex <= S->objects && 8ull * nex <= room);
   s->ex = (u32*)((u8*)s + work_bytes(g)); s->nex = 2 * nex;
   for (u32 i = 0; i < nex; i++) { done += (u32)get(&in); s->ex[2 * i] = done; s->ex[2 * i + 1] = (u32)get(&in); }
-  const u8*a = take(&in, ans); NEED(ans >= 8 && !(ans & 3)); s->x = rd64(a); s->in = a + 8; s->inEnd = a + ans; s->rin = in.p; s->rinEnd = in.end; NEED(!((in.end - in.p) & 3));
+  s->rin = in.p; s->rinEnd = in.end; NEED(!((in.end - in.p) & 3)); s->x = rd64(in.end); s->in = p + front;
 }
 API(decode_step) u32 decode_step(Head*g, Work*s, u8*R, u32*addr, u32 seg, u32 objects) {
   const Segment*S = segs(g) + seg; const u32 left = S->objects - s->done;
@@ -434,17 +443,25 @@ API(decode_step) u32 decode_step(Head*g, Work*s, u8*R, u32*addr, u32 seg, u32 ob
   for (u32 i = 0; i < s->sp; i++) { const Frame*f = s->st + i; NEED(next[i].kind == f->kind && next[i].from <= f->slots); u8*z = R + (u32)next[i].at + slots_at(g->K[f->kind].tag); for (u32 j = f->from; j < next[i].from; j++) wr64(z + 8 * j, s->slots[f->first + j]); }
   return 0;
 }
-/* Bytes decode_begin needs behind a Work for a segment's exceptions. */
-API(exception_bytes) u32 exception_bytes(const u8*p, u32 len) { In in = { p, p + len }; return (u32)get(&in) * 8 + 16; }
+/* Bytes a whole part's exceptions take behind the Work. */
+API(exception_bytes) u32 exception_bytes(const u8*p, u32 len) { NEED(len > 4); In in = { p + 4, p + len }; return (u32)get(&in) * 8; }
 
-/* The references into earlier segments, every pointer's base, and the cached fields, in
- * file order (a field needs its children's). 1 when the segment is then what was encoded. */
-API(finish) u32 finish(Head*g, u8*R, const u32*addr, u32 seg) {
-  const Segment*S = segs(g) + seg; const u64 home = g->home, end = S[1].at; u8*list = R + (u32)g->end + 4;
+/* The references into earlier segments, every pointer's base, the strings' bytes (this
+ * segment's, one after the other, are at `text`), and the cached fields, in file order (a
+ * field needs its children's). 1 when the segment is then what was encoded. */
+API(finish) u32 finish(Head*g, u8*R, const u32*addr, u32 seg, const u8*text) {
+  const Segment*S = segs(g) + seg; const u8*textEnd = text + S->text; const u64 home = g->home, end = S[1].at; u8*list = R + (u32)g->end + 4;
   for (u64 p = S->at; p < end;) {
     u8*q = R + (u32)p; const u32 tag = q[7], form = rd32(q); u32 n = 0; u64 size = (rd16(q + 4) + 7) & ~7u;
     if (tag <= CTOR_MAX) n = q[6];
-    else if (tag == ARRAY || tag == STRING || tag == SARRAY) { size = obj_size(q); if (tag == ARRAY) n = (u32)word(q, 1); }
+    else if (tag == ARRAY || tag == STRING || tag == SARRAY) {
+      size = obj_size(q); if (tag == ARRAY) n = (u32)word(q, 1);
+      if (tag == STRING) {
+        const u32 len = (u32)rd64(q + 8); u32 chars = 0; NEED(len > 0 && len <= (u32)(textEnd - text));
+        __builtin_memcpy(q + 32, text, len); for (u32 i = 0; i + 1 < len; i++) chars += (text[i] & 0xc0) != 0x80;
+        wr64(q + 24, chars); text += len;
+      }
+    }
     else if (tag == CLOSURE) { n = (rd16(q + 4) - 24) / 8; if (g->listed) { NEED(g->closuresSeen < g->closures); wr64(list + 8 * g->closuresSeen++, p - CLOSURE_BIAS); } }
     else if (tag >= THUNK) n = 1;
     u8*z = q + slots_at(tag);
@@ -508,9 +525,11 @@ API(move_to) u32 move_to(u8*R, u32 bytes, u64 to) {
   wr64(R + H_BASE, to); wr64(R + H_ROOT, to + root); return 0;
 }
 
-/* Reads the region in R, `bytes` long, and lays out segments of about `slice` bytes in
- * the Head. Writes each object's number into its rc word: the region is the encoder's
- * from here on. 0, or why this codec does not take the region:
+/* Reads the region in R, `bytes` long, and lays out segments of about `slice` bytes in the
+ * Head, not counting the strings': those are no work for a decoder. The last ones are
+ * smaller, down to a third: one thread decodes the last while the others have nothing left
+ * to do. Writes each object's number into its rc word: the region is the encoder's from here
+ * on. 0, or why this codec does not take the region:
  * 1 not a region, 2 an object it does not know, 3 a pointer it does not know, 4 not in
  * the walk's order, 5 no room. */
 API(prepare) u32 prepare(Head*g, u32 room, u8*R, u32 bytes, u32 slice) {
@@ -518,7 +537,7 @@ API(prepare) u32 prepare(Head*g, u32 room, u8*R, u32 bytes, u32 slice) {
   if (bytes < FIRST + 16 || rd32(R) != 0x61656c6f || R[4] != 'n') return 1;
   const u64 base = g->base = g->home = rd64(R + H_BASE), root = rd64(R + H_ROOT) - base; g->bytes = bytes;
   if (base >> 60 || base & 7 || root < FIRST || root > bytes - 8 || root & 7) return 1;
-  Segment*S = segs(g); u32 nseg = 0; const u32 most = (room - sizeof(Head)) / 4 / sizeof(Segment); u64 p = FIRST, last = 0; S[0].at = p; g->nk = 1;
+  Segment*S = segs(g); u32 nseg = 0; const u32 most = (room - sizeof(Head)) / 4 / sizeof(Segment); u64 p = FIRST, last = 0, work = 0; S[0].at = p; g->nk = 1;
   while (p <= root) {
     last = p;
     const u8*q = R + (u32)p; const u32 tag = q[7]; if (rd32(q)) return 2;
@@ -535,8 +554,9 @@ API(prepare) u32 prepare(Head*g, u32 room, u8*R, u32 bytes, u32 slice) {
     for (; used < size; used++) if (q[used]) return 2;
     const u32 n = tag == ARRAY ? (u32)rd64(q + 8) : K->slots; const u8*z = q + slots_at(tag);
     for (u32 i = 0; i < n; i++) { u64 w = rd64(z + 8 * i); if (!(w & 1) && (w < base || w - base < FIRST || w - base >= p || w & 7)) return 3; }
-    p += size;
-    if (p - S[nseg].at >= slice || p > root) { S[nseg].sum = checksum(R + (u32)S[nseg].at, p - S[nseg].at); if (++nseg >= most) return 5; S[nseg].at = p; }
+    p += size; if (tag == STRING) S[nseg].text += (u32)rd64(q + 8); else work += size;
+    const u64 left = (root - (p <= root ? p : root)) / 4;
+    if (work >= (left > slice ? slice : left < slice / 3 ? slice / 3 : left) || p > root) { work = 0; S[nseg].sum = checksum(R + (u32)S[nseg].at, p - S[nseg].at); if (++nseg >= most) return 5; S[nseg].at = p; }
   }
   if (last != root) return 1;
   g->nseg = nseg; g->end = p;
@@ -581,13 +601,19 @@ API(write_head) u32 write_head(Head*g, const u8*R, u8*out) {
   o = put(o, g->nseg); o = put(o, g->maxDepth); o = put(o, g->maxSlots);
   u64 at = 0;
   for (u32 i = 0; i <= g->nseg; i++) {
-    const Segment*S = segs(g) + i; o = put(o, (S->at - at) / 8); at = S->at; wr64(o, S->sum); o = put(o + 8, S->objects);
+    const Segment*S = segs(g) + i; o = put(o, (S->at - at) / 8); at = S->at; wr64(o, S->sum); o = put(o + 8, S->objects); o = put(o, S->text);
     if (i) for (u32 k = 1; k < g->nk; k++) o = put(o, curs(g, i)[k] - curs(g, i - 1)[k]);
     o = put(o, S->nframes);
     for (u32 j = 0; j < S->nframes; j++) { const Frame*f = (const Frame*)((const u8*)g + S->frames) + j; o = put(o, f->kind); if (g->K[f->kind].tag == ARRAY) o = put(o, f->slots); o = put(o, f->next); o = put(o, f->from); o = put(o, f->at / 8); }
   }
   o = put(o, g->closures); o = put(o, g->listed); o = put(o, g->tailLen); __builtin_memcpy(o, g->tailBytes, g->tailLen); o += g->tailLen;
   __builtin_memcpy(o, R, FIRST); o += FIRST; wr64(o, checksum(out, o - out)); return (u32)(o + 8 - out);
+}
+
+/* Every string's bytes, the 0 at its end included, in file order; how many they are. */
+API(write_text) u32 write_text(Head*g, const u8*R, u8*out) {
+  u8*o = out; for (u64 p = FIRST; p < g->end; p += obj_size(R + (u32)p)) { const u8*q = R + (u32)p; if (q[7] == STRING) { __builtin_memcpy(o, q + 32, rd64(q + 8)); o += rd64(q + 8); } }
+  return (u32)(o - out);
 }
 
 /* Bytes the encoder needs behind a Work, and for its output, for a segment. */
@@ -603,8 +629,8 @@ API(encode) u32 encode(Head*g, Work*s, u8*R, u32 seg, u8*out, u32 room) {
   u8*top = (u8*)(s->ops + s->nops + 2),*b = top; u64 x = 1ull << 31;
   for (u32 i = s->nops; i-- > 0;) { u32 lo = s->ops[i] >> 16, f = s->ops[i] & 0xffff; if (x >= (u64)f << 48) { b -= 4; wr32(b, (u32)x); x >>= 32; } x = (x / f << 15) + x % f + lo; }
   b -= 8; wr64(b, x);
-  const u32 ans = (u32)(top - b), rest = (u32)(s->rout - bitsAt); u8*o = put(out, s->nex / 2); o = put(o, ans); u32 done = 0;
+  const u32 ans = (u32)(top - b), rest = (u32)(s->rout - bitsAt); u8*o = put(out + 4, s->nex / 2); u32 done = 0;
   for (u32 i = 0; i < s->nex; i += 2) { u32 d = s->ex[i], form = s->ex[i + 1]; o = put(o, d - done); done = d; o = put(o, form); }
   if ((u64)(o - out) + ans + rest > room) return 0;
-  __builtin_memmove(o, b, ans); o += ans; __builtin_memcpy(o, bitsAt, rest); return (u32)(o + rest - out);
+  __builtin_memcpy(o, bitsAt, rest); o += rest; wr32(out, (u32)(o + 8 - out)); __builtin_memcpy(o, b, ans); return (u32)(o + ans - out);
 }
