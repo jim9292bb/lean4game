@@ -4,7 +4,8 @@ Packs a game's environment for the first visit. The environment is a compacted r
 memory image Lean's compactor writes: every object of the graph, children before
 parents, with absolute pointers. `region-codec.c` turns it into parts and back, byte for
 byte, and first moves it to the address the checker will load it at (`move_to`), so that
-Lean has no pointer to rewrite. For the Linear Algebra Game: 1,229 MB raw, 357 MB as gzip, 85 MB as parts.
+Lean has no pointer to rewrite. For the Linear Algebra Game: 899 MB raw
+(trimmed first: `scripts/trim-region.mjs`), 270 MB as gzip, 61 MB as parts.
 
 - `client/public/region-codec.wasm` is the module, both directions, built from the one
   source by `build.sh` (clang and wasm-ld with a wasm32 target; 18 was used). It is

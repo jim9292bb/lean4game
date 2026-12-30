@@ -229,6 +229,35 @@ test("--only takes the runtime and the named snapshots", async () => {
   assert.match(two.stdout, /snapshots testgame, nng4$/m);
 });
 
+test("a trimmed snapshot comes from the origin, or the bake it is made from does", async () => {
+  const BAKED = "/snapshots/nng4.ff.snapz", bake = Buffer.alloc(9000, "b"), kept = path.join(repo, "wasm/out/baked/nng4.ff.snapz");
+  const baked = { url: BAKED, bytes: 40_000, transfer: bake.length, digest: `sha256:${sha256(bake)}` };
+  tracked(MANIFEST, { ...INDEX, snapshots: [INDEX.snapshots[0], { ...INDEX.snapshots[1], baked }] });
+  const there = await run();
+  assert.equal(there.status, 0, there.stderr);
+  assert.ok(!urls().includes(BAKED) && !fs.existsSync(kept));
+  assert.doesNotMatch(there.stdout, /trim-snapshots/);
+
+  fs.rmSync(inPublic(NNG4));
+  fault[NNG4] = (res) => { res.writeHead(404).end("not found"); return true; };
+  OBJECTS[BAKED] = bake;
+  try {
+    for (const [what, fetched] of [["fetches the bake's own", [NNG4, BAKED]], ["finds it there on a rerun", [NNG4]]]) {
+      gets = [];
+      const r = await run();
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(urls(), fetched, what);
+      assert.match(r.stdout, /has no trimmed copy of nng4: node scripts\/trim-snapshots\.mjs --only nng4/);
+      assert.ok(fs.readFileSync(kept).equals(bake) && !fs.existsSync(inPublic(NNG4)), "outside the tree the site is built from");
+    }
+    fs.rmSync(kept);
+    fault[BAKED] = (res) => { res.writeHead(404).end("not found"); return true; };
+    const neither = await run();
+    assert.equal(neither.status, 1);
+    assert.match(neither.stderr, /FAILED: .*nng4\.ff\.snapz/);
+  } finally { delete OBJECTS[BAKED]; }
+});
+
 test("--only with a name the index does not have fetches nothing", async () => {
   const r = await run(["--only", "testgame", "no-such-game"]);
   assert.equal(r.status, 2);

@@ -438,6 +438,9 @@ GameServer.Runner]`; `expectedRaw` is re-recorded under
 | logic | 103 / 554 s | 1,226,548,845 B (−2.9 %) | 356,410,503 B | `93d4b966273a200d` |
 | lag | 55 / 269 s | 1,228,786,461 B (−2.9 %) | 357,071,910 B | `523f6c83e9802d87` |
 
+(As baked. The site serves `lag` trimmed, 899,348,573 B: `wasm/DEPLOY.md`, "Trimmed
+snapshots".)
+
 Probes: every catalog probe (24) closes with no message natively and on its
 snapshot, and every negative control fails on both. The all-level sweep
 (`scripts/sweep/`, `wasm/PORTING.md` §7; `wasm/UX-PARITY.md`, "Lean 4.36 on
@@ -1076,7 +1079,8 @@ nothing outside this repository and its lockfile.
 
 That tree plays from the files as published. The live site also has smaller copies of
 them (`wasm/DEPLOY.md`, "Compressed copies"), which a clone does not fetch:
-`node scripts/compress-artifacts.mjs` makes them from the fetched files, and
+`node scripts/compress-artifacts.mjs` makes them from the fetched files (after
+`node scripts/trim-snapshots.mjs`, if the fetch asked for it), and
 `serve-dist.mjs` then serves them the way the Worker does.
 
 `scripts/fetch-artifacts.mjs` reads the tracked

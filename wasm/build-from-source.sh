@@ -854,6 +854,9 @@ print("profiles/index.json written for", rid)
 PY
   # shellcheck disable=SC2086  # SELECTED_NAMES is a word list
   run bundle "$G" -- python3 "$G/scripts/stage-snapshots.py" "$STG/snapshots" $SELECTED_NAMES
+  # Without what no level can use, for the rows that ask for it ("trim"). Compare a new
+  # bake with its trimmed copy before it ships: wasm/DEPLOY.md, "Trimmed snapshots".
+  run bundle "$G" -- node "$G/scripts/trim-snapshots.mjs"
   # The site's compressed copies: gzip runtime parts and graph-coded snapshots
   # (infra/site-objects.mjs). Minutes per game; copies that still match are kept.
   run bundle "$G" -- node "$G/scripts/compress-artifacts.mjs"

@@ -144,6 +144,9 @@ LinearAlgebraGame's "297 missing" into 0 with a 40-line import patch.
   of its levels fails with `Unknown option`. A new game's options must be
   known in every level module's own import closure (line 1 imports the
   level module, not `Game`); a game-wide mistake shows at the probes.
+- `trim`: `true` to serve the snapshot without what no level can use
+  (`scripts/trim-snapshots.mjs`; `wasm/DEPLOY.md`, "Trimmed snapshots", says what to
+  compare first). Leave it out otherwise. The bake and `expectedRaw` do not change.
 - `expectedRaw`: `null` until the first bake, then `{runtime, bytes}` as
   printed; keyed to the runtime (a runtime bump clears it).
 - `probe`: see §5. `probe2`, `probe3`, … (optional): further levels whose

@@ -31,8 +31,8 @@ library's rules (a re-cut `-r<N>` id is accepted).
 |---|---|---|
 | App shell (`client/dist` minus artifact dirs) and the site's two indexes (`/snapshots/index.json`, `/profiles/index.json`) | Workers static assets, `wasm/out/deploy` | ~127 MB, ~2,200 files, largest 22.9 MiB (cap 25 MiB) |
 | Lean runtime chunks, Lean core pack (`/runtime/*`, `/profiles/*`) | R2 bucket `qed64-artifacts`, prefix `lean4-wasm64/<release id>/`: the lean4 fork's toolchain release, shared with the QED64 editor and the widgets showcase, uploaded once by the release owner | runtime 110 MB, core pack 120 MB (Lean 4.36) |
-| Compressed copies of the two downloads ("Compressed copies" below) | the gzip runtime manifest in the deploy; its parts and the snapshots' graph parts in R2, prefix `lean4game/snapshots/` | runtime 17 MB; `lag` 85 MB for its 357 MB |
-| Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.4 GB on the wire at Lean 4.36 (each game is downloaded only when first played) |
+| Compressed copies of the two downloads ("Compressed copies" below) | the gzip runtime manifest in the deploy; its parts and the snapshots' graph parts in R2, prefix `lean4game/snapshots/` | runtime 17 MB; `lag` 61 MB for its 270 MB |
+| Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.3 GB on the wire at Lean 4.36, `lag` trimmed ("Trimmed snapshots" below; each game is downloaded only when first played) |
 
 Two owners, two prefixes (the release's hosting rules,
 `wasm64-build/js/formats/HOSTING.md` in the lean4 fork). The release id and
@@ -66,8 +66,8 @@ with are the same, checked by the same digests and sizes. Every copy is optional
   `lean4game/snapshots/runtime/` because `/runtime/*` belongs to the release. The
   release's manifest file, its plain parts and `scripts/fetch-artifacts.mjs` are
   as before.
-- **The snapshots.** A `.snapz` is a memory image: 32 million objects and the pointers
-  between them, for `lag`. gzip sees bytes; `wasm/region-codec` walks the objects in the
+- **The snapshots.** A `.snapz` is a memory image: for `lag`, tens of millions of objects and the
+  pointers between them. gzip sees bytes; `wasm/region-codec` walks the objects in the
   order the compactor wrote them, predicts what each points to, and leaves out the
   hashes Lean can compute (`wasm/region-codec/README.md`). The page reads
   `<name>.<digest>.g2-NNN.snapz` through `client/public/snapshot-parts.worker.js`,
@@ -77,7 +77,7 @@ with are the same, checked by the same digests and sizes. Every copy is optional
   script decodes what it made, moves it back and compares it with the `.snapz` byte for
   byte before it keeps it.
 - **The address.** Lean uses a region as it is when it lies at the base in its header, and
-  else rewrites every pointer in it first: 74 million for `lag`, 0.7 s at every boot. In
+  else rewrites every pointer in it first: 74 million for `lag` as baked, 0.7 s at every boot. In
   the browser a region goes to memory Lean's allocator hands out, the same address at
   every boot of one runtime. `LOADED_AT` in `scripts/compress-artifacts.mjs` has it by build
   id. For a new runtime: boot a game, set a breakpoint or a log in `lean.worker.js` where it
@@ -106,10 +106,70 @@ A visitor who already has the snapshot downloads nothing again: the OPFS key com
 from the `.snapz`'s digest. The runtime's parts have new names, so a returning visitor
 fetches those 17 MB once.
 
+### Trimmed snapshots
+
+A region holds everything the imported modules carry, and a player pays for each
+megabyte four times: it is downloaded, decoded, stored and read back into Lean at every
+boot. For a game whose row in `wasm/catalog.json` has `"trim": true` (now `lag`),
+`scripts/trim-snapshots.mjs` takes out what no level can use and puts the smaller
+`.snapz` in the bake's place. `scripts/trim-region.mjs` has the rules and why each is
+safe. In short:
+
+| What goes | `lag` |
+|---|---|
+| The interpreter's code of Lean functions that `lean.wasm` has as machine code (the name stays, the body goes) | 227,090 bodies |
+| The compiler's helpers in Lean's core that nothing left names | 272,401 |
+| The compiler's intermediate code that is only there to inline | 8,008 lists |
+| Source positions of declarations | 5,360 lists |
+
+| `lag` | As baked | Trimmed |
+|---|---|---|
+| Region (unpacked, in browser storage and in memory) | 1,229 MB | 899 MB |
+| `.snapz` | 357 MB | 270 MB |
+| Graph parts (what a first visit downloads) | 85 MB | 61 MB |
+| First visit until the goal shows, 50 Mbit/s | 20.9 s | 17.4 s |
+| The same at 100 Mbit/s | 13.5 s | 11.4 s |
+
+(Means of two visits each, 40 ms round trip, a four-core server's Chromium. A return visit takes
+the same as before.)
+
+Every definition, theorem, instance, `simp` lemma, tactic, notation and docstring stays, so
+`exact?` and the like find what they found.
+
+- **What was compared.** The reference solutions of the game's 44 levels all prove with the
+  same messages. In the page, the hover cards of five levels' goals read the same. `node scripts/compare-snapshots.mjs lag` checks 125 tactic cases, right
+  and wrong ones, on both snapshots. One message differs: with a `sorry` written inside
+  `run_tac` code, "cannot evaluate code because …" names another declaration, for Lean no
+  longer inlines there.
+- **What it cannot do.** `set_option interpreter.prefer_native false`, which asks for the
+  bodies that are gone, aborts the checker when the code after it runs; as baked it works. No
+  game sets or teaches it, and the game's rules refuse `set_option`. A player who has
+  switched the rules off gets the page's "The checker stopped after repeated crashes" card,
+  and a reload brings the level back.
+- **The index entry** has the trimmed file's `url`, `digest`, `bytes` and `transfer`, then
+  `region`, the sha256 it must unpack to, and `baked`, the bake's own file. The bake's own
+  stays in `wasm/out/baked` (untracked), and is not uploaded or deployed.
+- **The same everywhere.** Bake, runtime and rules decide the region; the script stops when it
+  gets another one than the entry names. gzip bytes could differ with another zlib than
+  the one in Node 22 and 24: then the file has another name, and the index says so.
+- **After a rebake or a new runtime** nothing is assumed: the entry starts as baked, the
+  script trims it anew, and a region of a shape the rules do not know, or a runtime whose
+  table of native functions is not found, fails there, and the game can be served as baked.
+  Run the comparison and, with its documents, the all-level sweep (`wasm/PORTING.md` §7)
+  before it ships. After a change of the rules: the script with `--renew`, then the same.
+- **Another game** needs only `"trim": true` in its row, the script, and that comparison. The
+  others are served as baked: none was compared.
+
+A visitor who has a game's earlier region downloads the new one once, and the old one is
+removed from browser storage at that boot.
+
+### What a clone fetches
+
 A clone reads this origin too: `scripts/fetch-artifacts.mjs` GETs the runtime
 chunks and `.snapz` a checkout's tracked manifest and index name, for local play
 (`wasm/KERNEL.md`, "Rebuilding from a clone"). No other copy of the snapshots is
-published. It works for a checkout of what is live: once a deploy moves the Worker
+published. When the origin has no trimmed file yet, the script fetches the bake's own
+to `wasm/out/baked` and names the command that trims it. It works for a checkout of what is live: once a deploy moves the Worker
 to another release, an older checkout's chunk names answer 404, and the script tells
 that person to `git pull`.
 
@@ -138,9 +198,10 @@ inert in R2 until the deploy of the index that names it.
    `lean-v4.36.0-e4ef493` was published on 2026-11-22, and QED64's live
    editor serves it from the shared prefix; step 1 still checks R2's
    `release.json` byte for byte.
-   Then, after a new release or a rebake, `node scripts/compress-artifacts.mjs` (the
-   bundle lane runs it): it writes the compressed copies, the gzip manifest and
-   `graphParts`; commit the two tracked files with the index. Half a minute for the
+   Then, after a new release or a rebake, `node scripts/trim-snapshots.mjs` ("Trimmed
+   snapshots" above) and `node scripts/compress-artifacts.mjs` (the
+   bundle lane runs both): the second writes the compressed copies, the gzip manifest and
+   `graphParts`; commit the two tracked files with the index. Half a minute each for the
    largest snapshot on four cores, in about 4 GB of memory; parts that still prove right
    are kept.
 1. `scripts/upload-artifacts.sh` — **before the push**. Preflights
@@ -384,8 +445,8 @@ port itself — survey, source pin and patch, options, probe, languages — is
    hold.
 3. **Stage**: `--lanes bundle`, i.e. `scripts/stage-snapshots.py
    wasm/out/staging/<build id>/snapshots <snapshot>` (copies the `.snapz` and
-   upserts `client/public/snapshots/index.json`), `scripts/compress-artifacts.mjs`
-   (its graph parts), `scripts/stage-game-assets.sh`
+   upserts `client/public/snapshots/index.json`), `scripts/trim-snapshots.mjs` (for a
+   row with `"trim"`), `scripts/compress-artifacts.mjs` (its graph parts), `scripts/stage-game-assets.sh`
    (`client/public/{data,i18n}/<id>` and `api/games` for every catalog
    row) and the client build. Smoke it locally with
    `node /Users/fawadhaider/code/wasm64-lean-fable/qed64/work/games-smoke.mjs http://localhost:3006`

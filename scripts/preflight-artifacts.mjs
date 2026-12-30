@@ -38,6 +38,7 @@ for (const p of pi.profiles ?? []) {
 const sn = read("/snapshots/index.json");
 for (const s of sn.snapshots ?? []) {
   need(s.url);
+  if (s.baked && !existsSync(pub + s.url)) console.error(`  (trimmed from ${s.baked.url}: scripts/trim-snapshots.mjs makes it)`);
   try { for (const part of graphPartsOf(s)) needCopy(part.url, part.bytes); }
   catch (e) { console.error(`snapshot ${s.url}: its ${e.message} — run scripts/compress-artifacts.mjs`); bad = true; }
   if (s.runtime && s.runtime !== rt.buildId) { console.error(`snapshot ${s.url} paired to ${s.runtime}, manifest is ${rt.buildId}`); bad = true; }

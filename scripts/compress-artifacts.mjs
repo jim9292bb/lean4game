@@ -24,15 +24,14 @@
 //   --only  only these: `runtime`, or snapshots by their name in snapshots/index.json
 // Exit 0 everything present is compressed and proven, 1 a file failed, 2 a bad
 // argument or nothing to work on.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { DECODED_SLICE, RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, RUNTIME_V1, RUNTIME_V2, graphPart, graphPartsOf, gzipManifestFault } from "../infra/site-objects.mjs";
+import { assemble, eachChunk, sha256 } from "./artifact-files.mjs";
 import { RegionRefused, decodeRegion, encodeRegion } from "./region-codec.mjs";
 
 // Every zlib call below works in libuv's pool, which holds four threads unless it
@@ -55,7 +54,7 @@ for (let i = 0; i < args.length; i++) {
 const at = (url) => path.join(pub, url);
 const readJson = (url) => JSON.parse(fs.readFileSync(at(url), "utf8"));
 const sizeOf = (url) => fs.statSync(at(url), { throwIfNoEntry: false })?.size ?? -1;
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const onDisk = (url) => fs.readFileSync(at(url));
 const MB = (n) => `${(n / 1e6).toFixed(1)} MB`;
 /** Written whole or not at all: a reader never sees half a file under its name. */
 const writeWhole = (url, data) => { fs.writeFileSync(`${at(url)}.partial`, data); fs.renameSync(`${at(url)}.partial`, at(url)); };
@@ -68,27 +67,13 @@ if (unknown.length) die(`--only: no snapshot named ${unknown.join(", ")}; the in
 
 // ---------------------------------------------------------------- the runtime --
 
-/** The bytes of a manifest's file, from its parts on disk; throws when a part or
- * the whole is not what the manifest says. */
-async function assemble(manifest, name, decode) {
-  const f = manifest.files[name];
-  const parts = await Promise.all(f.chunks.map(async (c) => {
-    const bytes = fs.readFileSync(at(c.url));
-    if (bytes.length !== c.bytes || sha256(bytes) !== c.sha256) throw new Error(`${c.url} is not the ${c.bytes} bytes its manifest names`);
-    return decode ? decode(bytes) : bytes;
-  }));
-  const whole = Buffer.concat(parts);
-  if (whole.length !== f.bytes || sha256(whole) !== f.sha256) throw new Error(`the parts of ${name} do not make the file its manifest names`);
-  return whole;
-}
-
 /** Whether the tracked gzip manifest describes this runtime and its parts on disk prove it. */
 async function gzipRuntimeStands(release) {
   if (sizeOf(RUNTIME_GZIP_MANIFEST) < 0) return false;
   try {
     const manifest = readJson(RUNTIME_GZIP_MANIFEST);
     if (gzipManifestFault(release, manifest)) return false;
-    for (const name of Object.keys(manifest.files)) await assemble(manifest, name, gunzip);
+    for (const name of Object.keys(manifest.files)) await assemble(manifest, name, onDisk, gunzip);
     return true;
   } catch {
     return false; // a part missing or changed: made again below
@@ -102,7 +87,7 @@ async function compressRuntime() {
   if (await gzipRuntimeStands(release)) return console.log(`runtime ${release.buildId}: already compressed, ${MB(sum(readJson(RUNTIME_GZIP_MANIFEST)))}`);
   const files = {};
   for (const name of Object.keys(release.files)) {
-    const whole = await assemble(release, name);
+    const whole = await assemble(release, name, onDisk);
     const slices = [];
     for (let o = 0; o < whole.length; o += DECODED_SLICE) slices.push(whole.subarray(o, o + DECODED_SLICE));
     const chunks = await Promise.all(slices.map(async (slice, i) => {
@@ -139,25 +124,6 @@ const SEGMENT = 40e6;
  * slower: Lean compares the addresses. wasm/DEPLOY.md, "The address", says how to find it. */
 const LOADED_AT = { "wasm64-24f92aa50d027c97": 56692736n };
 
-/** A .snapz's region, handed to `each(chunk, offset)`; throws at its end unless the .snapz
- * is the one the index names. */
-async function eachChunk(e, each) {
-  const hash = createHash("sha256");
-  let served = 0, total = 0;
-  async function* counted(source) { for await (const chunk of source) { hash.update(chunk); served += chunk.length; yield chunk; } }
-  async function* read(source) {
-    for await (const chunk of source) {
-      if (total + chunk.length > e.bytes) throw new Error(`${e.url} does not hold the ${e.bytes} bytes the index says`);
-      each(chunk, total);
-      total += chunk.length;
-    }
-  }
-  await pipeline(fs.createReadStream(at(e.url), { highWaterMark: 1 << 20 }), counted, zlib.createGunzip({ chunkSize: 1 << 20 }), read);
-  if (total !== e.bytes) throw new Error(`${e.url} does not hold the ${e.bytes} bytes the index says`);
-  const digest = `sha256:${hash.digest("hex")}`;
-  if (served !== e.transfer || digest !== e.digest) throw new Error(`${e.url} is not the .snapz the index names (${served} bytes, ${digest})`);
-}
-
 /** The base a region was baked with: in its header, so in the first chunk. */
 const baseOf = (region) => region.readBigUInt64LE(0x50);
 
@@ -166,7 +132,7 @@ async function prove(e, parts) {
   const { region, moveTo } = await decodeRegion(parts, { threads: CORES }), bytes = Buffer.from(region.buffer, region.byteOffset, region.length), base = LOADED_AT[e.runtime];
   if (bytes.length !== e.bytes) throw new Error(`its graph parts decode to ${bytes.length} bytes`);
   if (base !== undefined && baseOf(bytes) !== base) throw new Error(`its graph parts are for address ${baseOf(bytes)}, not ${base}`);
-  await eachChunk(e, (chunk, o) => {
+  await eachChunk(at(e.url), e, (chunk, o) => {
     if (o === 0) moveTo(baseOf(chunk));
     if (chunk.compare(bytes, o, o + chunk.length)) throw new Error(`its graph parts decode to other bytes near ${o}`);
   });
@@ -199,7 +165,7 @@ async function compressSnapshot(e) {
   }
   let parts;
   try {
-    parts = await encodeRegion(e.bytes, (region) => eachChunk(e, (chunk, o) => region.set(chunk, o)), { slice: SEGMENT, threads: CORES, base: LOADED_AT[e.runtime] });
+    parts = await encodeRegion(e.bytes, (region) => eachChunk(at(e.url), e, (chunk, o) => region.set(chunk, o)), { slice: SEGMENT, threads: CORES, base: LOADED_AT[e.runtime] });
   } catch (error) {
     if (!(error instanceof RegionRefused)) throw error;
     record(undefined);
@@ -223,7 +189,7 @@ const present = wanted.filter((e) => sizeOf(e.url) >= 0), absent = wanted.filter
 for (const e of present) await attempt(e.name, () => compressSnapshot(e)); // one at a time: it fills the cores, and the memory
 // Asked for by name, an absent .snapz is a failure; otherwise the site serves its gzip.
 if (absent.length) {
-  console.error(`no .snapz here for ${absent.map((e) => e.name).join(", ")} (scripts/fetch-artifacts.mjs fetches them): not compressed`);
+  console.error(`no .snapz here for ${absent.map((e) => e.name).join(", ")} (scripts/fetch-artifacts.mjs fetches them, scripts/trim-snapshots.mjs makes the trimmed ones): not compressed`);
   if (only) failed.push(...absent.map((e) => e.name));
 }
 if (failed.length) die(`FAILED: ${failed.join(", ")}`, 1);
