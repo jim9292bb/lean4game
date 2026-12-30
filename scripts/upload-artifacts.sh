@@ -3,7 +3,7 @@
 # bucket shared with the QED64 editor: the game snapshots, every .snapz under
 # client/public/snapshots, all digest-named, and the compressed copies
 # scripts/compress-artifacts.mjs made (infra/site-objects.mjs): each snapshot's
-# .g1-NNN.snapz parts beside it, the gzip runtime parts under snapshots/runtime/ (the
+# .g2-NNN.snapz parts beside it, the gzip runtime parts under snapshots/runtime/ (the
 # site's own directory: runtime/ is the release's). The Lean runtime and the core
 # pack are NOT ours: they are the lean4 fork's release
 # (wasm/lean4-wasm64-release.json), uploaded once under

@@ -47,7 +47,7 @@ before(() => {
   const snap = (name, bytes) => {
     const gz = zlib.gzipSync(bytes), digest = sha256(gz), url = `/snapshots/${name}.${digest.slice(0, 16)}.snapz`;
     fs.writeFileSync(at(url), gz);
-    return { name, url, digest: `sha256:${digest}`, bytes: bytes.length, transfer: gz.length, imports: [] };
+    return { name, url, digest: `sha256:${digest}`, bytes: bytes.length, transfer: gz.length, imports: [], ...(name === "lag" ? { runtime: "wasm64-24f92aa50d027c97" } : {}) };
   };
   const absent = { ...snap("absent", Buffer.from("olean, never fetched")) };
   fs.rmSync(at(absent.url));
@@ -86,7 +86,8 @@ test("the runtime and every snapshot present are compressed, each output decodes
     assert.deepEqual(rest, indexBefore.snapshots[i], "only graphParts is added");
     if (e.name === "absent" || e.name === "odd") { assert.equal(graphParts, undefined); continue; }
     const parts = graphPartsOf(e).map(({ url, bytes }) => { const b = fs.readFileSync(at(url)); assert.equal(b.length, bytes); return b; });
-    assert.ok(Buffer.from(await decodeRegion(parts)).equals(REGIONS[e.name]), e.name);
+    // lag names a runtime whose load address is known: its parts are the region at that address
+    assert.ok(Buffer.from((await decodeRegion(parts)).region).equals(e.name === "lag" ? sampleRegion({ base: 56692736n }) : REGIONS[e.name]), e.name);
   }
   assert.equal(fs.readFileSync(at("snapshots/index.json"), "utf8"), `${JSON.stringify(index, null, 1)}\n`);
 });
@@ -130,7 +131,7 @@ test("an input that is not what the tracked files name fails, exit 1, and leaves
   assert.match(r.stderr, /^lag: .*\.snapz is not the \.snapz the index names/m);
   assert.match(r.stderr, /FAILED: runtime, lag/);
   assert.ok(!fs.existsSync(at("runtime/runtime-manifest.gzip.json")));
-  assert.ok(!fs.readdirSync(at("snapshots")).some((f) => f.startsWith("lag.") && f.includes(".g1-")));
+  assert.ok(!fs.readdirSync(at("snapshots")).some((f) => f.startsWith("lag.") && f.includes(".g2-")));
   fs.writeFileSync(at(chunk), JS);
   fs.writeFileSync(at(lag.url), good);
 });

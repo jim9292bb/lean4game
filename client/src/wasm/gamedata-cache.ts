@@ -8,29 +8,42 @@
  */
 const cache = new Map<string, unknown>();
 
+const keyOf = (url: string): string => {
+  try { return new URL(url, window.location.origin).pathname; } catch { return url; }
+};
+
 export function rememberGamedata(url: string, json: unknown): void {
-  try {
-    cache.set(new URL(url, window.location.origin).pathname, json);
-  } catch {
-    cache.set(url, json);
-  }
+  cache.set(keyOf(url), json);
 }
 
 export function cachedGamedata<T = unknown>(url: string): T | undefined {
-  try {
-    return cache.get(new URL(url, window.location.origin).pathname) as T | undefined;
-  } catch {
-    return cache.get(url) as T | undefined;
+  return cache.get(keyOf(url)) as T | undefined;
+}
+
+type Answer = { ok: boolean; status: number; text: string };
+/** The requests under way. At a boot the page and the checker's side read game.json and
+ * the level's file at the same time; a browser holds the second request for a URL until
+ * the first is answered and then asks again, one more round trip before the level shows. */
+const underWay = new Map<string, Promise<Answer>>();
+
+/** GET, as text: the request under way for this file when there is one, else a new one. */
+export function requestGamedata(url: string): Promise<Answer> {
+  const key = keyOf(url);
+  let answer = underWay.get(key);
+  if (!answer) {
+    answer = fetch(url).then(async (r) => ({ ok: r.ok, status: r.status, text: r.ok ? await r.text() : "" })).finally(() => underWay.delete(key));
+    underWay.set(key, answer);
   }
+  return answer;
 }
 
 /** fetch + JSON with the cache as the offline fallback (network first: the
  * boot's copy and the server's file are the same bytes). */
 export async function fetchGamedataJson<T = unknown>(url: string): Promise<T> {
   try {
-    const res = await fetch(url);
+    const res = await requestGamedata(url);
     if (res.ok) {
-      const json = (await res.json()) as T;
+      const json = JSON.parse(res.text) as T;
       rememberGamedata(url, json);
       return json;
     }

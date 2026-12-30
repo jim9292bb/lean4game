@@ -4,7 +4,7 @@
 //    workers and the codec's module included, qed64's own prefetch worker loaded into it,
 //    over a fake OPFS and a fake network: the region lands in the cache byte for byte; a
 //    cut costs the part it hit; an outage ends in qed64's own error report; where the
-//    parts are no use, the .snapz, or what is left of it;
+//    parts are no use, the .snapz, all of it: the parts' region is for another address;
 //  - snapshot-parts.ts: which entries get that worker, and sizes.ts's transferBytes.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -23,12 +23,13 @@ async function test(name: string, body: () => void | Promise<void>): Promise<voi
   try { await body(); console.log(`ok - ${name}`); } catch (e) { failures++; console.log(`not ok - ${name}\n  ${String((e as Error)?.stack ?? e).split("\n").slice(0, 6).join("\n  ")}`); }
 }
 
-const REGION: Uint8Array = sampleRegion({ size: 1200 });
-const BYTES: Uint8Array[] = await encodeRegion(REGION.length, (v: Uint8Array) => { v.set(REGION); }, { slice: 1 << 13, threads: 2 });
+/** The region as the .snapz has it, and as the parts do: for the address it is loaded at. */
+const REGION: Uint8Array = sampleRegion({ size: 1200 }), BASE = BigInt(56692736), MOVED: Uint8Array = sampleRegion({ size: 1200, base: BASE });
+const BYTES: Uint8Array[] = await encodeRegion(REGION.length, (v: Uint8Array) => { v.set(REGION); }, { slice: 1 << 13, threads: 2, base: BASE });
 const N = BYTES.length, TRANSFER = BYTES.reduce((n, p) => n + p.length, 0);
 assert.ok(N > 5, `${N} parts`);
 const SNAPZ = "/snapshots/lag.0123456789abcdef.snapz", CODEC = "/region-codec.wasm";
-const part = (i: number) => `/snapshots/lag.0123456789abcdef.g1-${String(i).padStart(3, "0")}.snapz`;
+const part = (i: number) => `/snapshots/lag.0123456789abcdef.g2-${String(i).padStart(3, "0")}.snapz`;
 const ORIGIN = "https://site.test";
 
 /** A body in chunks of 100 bytes that breaks off after `cut` bytes: an error, or a plain end. */
@@ -120,9 +121,9 @@ async function prefetch(answers: Record<string, Answer[]>, { query = `?parts=${N
   await new Promise((r) => setImmediate(r));
   return { last: said.at(-1)!, said, decoders, asked, waits, warned, files, cached: files.get("lag.0123456789abcdef.snapz.raw") };
 }
-const landed = (r: Awaited<ReturnType<typeof prefetch>>) => {
+const landed = (r: Awaited<ReturnType<typeof prefetch>>, region = MOVED) => {
   assert.equal(r.last.status, "done", r.last.error);
-  assert.ok(r.cached && Buffer.from(r.cached).equals(REGION), "the region, byte for byte");
+  assert.ok(r.cached && Buffer.from(r.cached).equals(region), "the region, byte for byte");
   assert.deepEqual([...r.files.keys()], ["lag.0123456789abcdef.snapz.raw"], "no partial left");
 };
 const PARTS: Record<string, Answer[]> = { [CODEC]: [() => new Response(readFileSync(new URL("client/public/region-codec.wasm", root)))], ...Object.fromEntries(BYTES.map((_, i) => [part(i), [whole(i)]])) };
@@ -177,24 +178,26 @@ await test("where the parts are no use from the start: the .snapz, as before", a
     ["no workers in a worker", {}, { Worker: undefined }],
   ] as [string, Record<string, Answer[]>, Record<string, unknown>][]) {
     const r = await prefetch({ ...PARTS, ...answers, [SNAPZ]: [snapz] }, { globals });
-    try { landed(r); } catch (e) { throw new Error(`${what}: ${(e as Error).message}`); }
+    try { landed(r, REGION); } catch (e) { throw new Error(`${what}: ${(e as Error).message}`); }
     assert.equal(r.asked.filter((p) => p === SNAPZ).length, 1, what);
     assert.match(r.warned[0], /fetching the \.snapz instead/, what);
     assert.equal(r.decoders, 0, what);
   }
   for (const query of ["", "?parts=0", `?parts=1&bytes=${REGION.length}&transfer=9`]) {
     const r = await prefetch({ ...PARTS, [SNAPZ]: [snapz] }, { query });
-    landed(r);
+    landed(r, REGION);
     assert.deepEqual(r.asked, [SNAPZ], query);
   }
 });
 
-await test("a part that fails later: what is left of the region comes from the .snapz, once", async () => {
+await test("a part that fails later: the .snapz from the start, once, and nothing of the parts' region is left in it", async () => {
   for (const [i, answer] of [[3, damaged(3)], [N - 1, damaged(N - 1)], [4, missing], [2, whole(3)]] as [number, Answer][]) {
     const r = await prefetch({ ...PARTS, [part(i)]: [answer], [SNAPZ]: [snapz] });
-    landed(r);
+    landed(r, REGION);
     assert.equal(r.asked.filter((p) => p === SNAPZ).length, 1);
-    assert.match(r.warned[0], /the rest comes from the \.snapz/);
+    assert.match(r.warned[0], /the \.snapz instead, from the start/);
+    assert.ok(r.said.some((m) => m.status === "progress"), "some of it had been written");
+    assert.deepEqual([r.said.filter((m) => m.status !== "progress").length, r.decoders], [1, 0], "the page hears of one end");
   }
   const both = await prefetch({ ...PARTS, [part(3)]: [damaged(3)], [SNAPZ]: [() => sized(new Uint8Array(gzipSync(REGION)), body(new Uint8Array(gzipSync(REGION)), 900, "close"))] });
   assert.equal(both.last.status, "error");

@@ -5,7 +5,7 @@
 //
 //   runtime/chunks/<file>.<20 hex of its sha256>.gz.part-NNN and the tracked
 //   runtime/runtime-manifest.gzip.json, from the release's plain parts;
-//   snapshots/<name>.<digest>.g1-NNN.snapz for every .snapz present, and that
+//   snapshots/<name>.<digest>.g2-NNN.snapz for every .snapz present, and that
 //   entry's `graphParts` (their sizes) in the tracked snapshots/index.json. A region
 //   the codec (wasm/region-codec) does not take has none: the site serves its .snapz.
 //
@@ -132,6 +132,13 @@ async function compressRuntime() {
  * 32 segments of the largest region the size moves by half a percent. */
 const SEGMENT = 40e6;
 
+/** Where Lean's allocator puts a region in the browser, by the runtime's build id. The
+ * parts hold the region with the pointers it needs at this address: Lean then takes it as
+ * it is, where it would else rewrite every one at every boot (74 million for lag, 0.7 s).
+ * A region of a runtime not listed here, or one that lands elsewhere after all, is only
+ * slower: Lean compares the addresses. wasm/DEPLOY.md, "The address", says how to find it. */
+const LOADED_AT = { "wasm64-24f92aa50d027c97": 56692736n };
+
 /** A .snapz's region, handed to `each(chunk, offset)`; throws at its end unless the .snapz
  * is the one the index names. */
 async function eachChunk(e, each) {
@@ -151,11 +158,18 @@ async function eachChunk(e, each) {
   if (served !== e.transfer || digest !== e.digest) throw new Error(`${e.url} is not the .snapz the index names (${served} bytes, ${digest})`);
 }
 
-/** Throws unless the parts decode to the region of the .snapz. */
+/** The base a region was baked with: in its header, so in the first chunk. */
+const baseOf = (region) => region.readBigUInt64LE(0x50);
+
+/** Throws unless the parts decode to the region of the .snapz, at the address for it. */
 async function prove(e, parts) {
-  const region = await decodeRegion(parts, { threads: CORES }), bytes = Buffer.from(region.buffer, region.byteOffset, region.length);
+  const { region, moveTo } = await decodeRegion(parts, { threads: CORES }), bytes = Buffer.from(region.buffer, region.byteOffset, region.length), base = LOADED_AT[e.runtime];
   if (bytes.length !== e.bytes) throw new Error(`its graph parts decode to ${bytes.length} bytes`);
-  await eachChunk(e, (chunk, o) => { if (chunk.compare(bytes, o, o + chunk.length)) throw new Error(`its graph parts decode to other bytes near ${o}`); });
+  if (base !== undefined && baseOf(bytes) !== base) throw new Error(`its graph parts are for address ${baseOf(bytes)}, not ${base}`);
+  await eachChunk(e, (chunk, o) => {
+    if (o === 0) moveTo(baseOf(chunk));
+    if (chunk.compare(bytes, o, o + chunk.length)) throw new Error(`its graph parts decode to other bytes near ${o}`);
+  });
 }
 
 async function compressSnapshot(e) {
@@ -185,7 +199,7 @@ async function compressSnapshot(e) {
   }
   let parts;
   try {
-    parts = await encodeRegion(e.bytes, (region) => eachChunk(e, (chunk, o) => region.set(chunk, o)), { slice: SEGMENT, threads: CORES });
+    parts = await encodeRegion(e.bytes, (region) => eachChunk(e, (chunk, o) => region.set(chunk, o)), { slice: SEGMENT, threads: CORES, base: LOADED_AT[e.runtime] });
   } catch (error) {
     if (!(error instanceof RegionRefused)) throw error;
     record(undefined);
@@ -195,6 +209,7 @@ async function compressSnapshot(e) {
   parts.forEach((bytes, i) => writeWhole(graphPart(e.url, i), bytes));
   const sizes = parts.map((p) => p.length);
   record(sizes);
+  if (!(e.runtime in LOADED_AT)) console.log(`${e.name}: no load address known for runtime ${e.runtime}: Lean will rewrite its pointers at every boot (wasm/DEPLOY.md, "The address")`);
   console.log(`${e.name}: ${MB(e.transfer)} -> ${total(sizes)} in ${Math.round((Date.now() - started) / 1000)} s`);
 }
 

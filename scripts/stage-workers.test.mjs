@@ -6,7 +6,8 @@
  * point its floor and schema checks at temp copies of the pinned record and
  * closure, with the two keys under test set per case, so the cases do not
  * depend on what the current pin lists. Refusals exit before staging; every
- * accepting case runs with --check, which writes nothing.
+ * accepting case runs with --check, which writes nothing, and the one that
+ * stages does it into a temp directory (STAGE_WORKERS_PUB).
  */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
@@ -16,6 +17,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const V1 = "org.lean-browser64.runtime/v1", V2 = "org.lean-browser64.runtime/v2", V9 = "org.lean-browser64.runtime/v9";
@@ -109,4 +111,30 @@ test("the floor still reads the same closure, and refuses first", () => {
   const r = check({ schema: V2, minKernelPatch: "9999" });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /need kernel patch 9999 or newer/);
+});
+
+test("lean.worker.js is staged with its siblings in it: it asks the site for none of them, and for anything else as before", () => {
+  const pub = path.join(tmp, "pub"), r = script([], { STAGE_WORKERS_PUB: pub });
+  assert.equal(r.status, 0, r.stderr);
+  const pkg = path.join(path.dirname(createRequire(path.join(root, "client/package.json")).resolve("qed64/package.json")), "public/workers");
+  const own = (dir, f) => fs.readFileSync(path.join(dir, f), "utf8");
+  for (const f of fs.readdirSync(path.join(pub, "workers"))) if (f !== "lean.worker.js") assert.equal(own(path.join(pub, "workers"), f), own(pkg, f), `${f}: as qed64 ships it`);
+  /** The worker as a browser starts it: what it asks for, says and publishes. */
+  const start = (dir) => {
+    const asked = [], said = [];
+    const self = { postMessage: (m) => said.push(m), addEventListener() {}, setTimeout, clearTimeout, setInterval, clearInterval, console, URL, TextEncoder, TextDecoder, WebAssembly, performance, navigator: { hardwareConcurrency: 4 }, location: new URL("https://site.test/workers/lean.worker.js") };
+    self.self = self;
+    const context = vm.createContext(self);
+    self.importScripts = (...urls) => { for (const u of urls) { asked.push(u); if (fs.existsSync(path.join(dir, u))) vm.runInContext(own(dir, u), context); } };
+    vm.runInContext(own(dir, "lean.worker.js"), context);
+    return { asked, said: JSON.stringify(said), published: Object.keys(self).filter((k) => k.startsWith("Qed64")).sort(), context };
+  };
+  const before = start(pkg), now = start(path.join(pub, "workers"));
+  assert.ok(before.asked.length >= 3 && before.asked.every((u) => fs.existsSync(path.join(pkg, u))), before.asked.join(" "));
+  assert.deepEqual(now.asked, []);
+  assert.equal(now.said, before.said, "it starts, and says the same");
+  for (const name of before.published) assert.ok(now.published.includes(name), name);
+  assert.match(before.said, /"type":"boot"/);
+  vm.runInContext('importScripts("lsp-front-door.js", "blob:https://site.test/glue"); importScripts("/other.js")', now.context);
+  assert.deepEqual(now.asked, ["blob:https://site.test/glue", "/other.js"]);
 });

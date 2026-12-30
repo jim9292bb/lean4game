@@ -3,8 +3,8 @@
  * qed64's own worker (/workers/snapshot-prefetch.worker.js, unchanged, loaded
  * below) downloads an environment into OPFS with one fetch of its .snapz. This
  * one hands it the same region, decoded from the parts beside that file
- * (infra/site-objects.mjs, wasm/region-codec): under a quarter of the download. It
- * is a worker of its own because qed64's prefetchRaw takes a `workerUrl`
+ * (infra/site-objects.mjs, wasm/region-codec): under a quarter of the download, and
+ * with its pointers for the address the checker loads it at. It is a worker of its own because qed64's prefetchRaw takes a `workerUrl`
  * (client/src/wasm/snapshot-parts.ts gives it, for an entry that lists parts).
  *
  * The first part is the head: what the others share. Every other part is a segment
@@ -16,7 +16,7 @@
  * A cut costs a part: it is asked for again, and after a reload the browser's HTTP
  * cache has the ones that had arrived. Where the parts are no use (the site has
  * none, there is no memory for them, one decodes to other bytes) the .snapz is
- * fetched, and what was already handed on is skipped.
+ * fetched, from the start: its pointers are for another address, so the two do not mix.
  *
  * ?parts=<how many>&bytes=<the region's>&transfer=<the parts' together>. */
 "use strict";
@@ -49,7 +49,7 @@ if (new URL(self.location.href).searchParams.has("decoder")) {
   const ABREAST = 3;
   const PAGE = 65536, HEAD_ROOM = 16 << 20, HANDED_ON = 8 << 20;
   const get = self.fetch.bind(self), post = self.postMessage.bind(self);
-  const partUrl = (snapz, i) => snapz.replace(/\.snapz$/, `.g1-${String(i).padStart(3, "0")}.snapz`);
+  const partUrl = (snapz, i) => snapz.replace(/\.snapz$/, `.g2-${String(i).padStart(3, "0")}.snapz`);
 
   /** The parts are no use here: take the .snapz. */
   class NoParts extends Error {}
@@ -60,7 +60,13 @@ if (new URL(self.location.href).searchParams.has("decoder")) {
    * has arrived instead: it shows a download, and takes minutes without news for a dead one. */
   let arrived = 0, live = false, toldAt = 0;
   const progress = (written) => Math.max(written, Math.min(bytes - 1, Math.floor(bytes * (arrived / transfer))));
-  self.postMessage = (m) => post(live && m?.status === "progress" ? { ...m, bytes: progress(m.bytes) } : m);
+  /* Parts that turn out to be no use after some of the region was written: qed64 is made to
+   * drop that, as after any failure, and to fetch once more, now the .snapz. */
+  let useParts = parts > 1 && bytes > 0 && transfer > 0, again = false, begin, request;
+  self.postMessage = (m) => {
+    if (again && m?.status === "error") { again = false; void begin(request); return; }
+    post(live && m?.status === "progress" ? { ...m, bytes: progress(m.bytes) } : m);
+  };
   function count(n) {
     arrived += n;
     if (n > 0 && Date.now() - toldAt >= 500) { toldAt = Date.now(); post({ status: "progress", bytes: progress(0), total: bytes, phase: "download", sourceTotal: transfer }); }
@@ -172,31 +178,14 @@ if (new URL(self.location.href).searchParams.has("decoder")) {
     }
   }
 
-  /** The region from its .snapz, without its first `skip` bytes. */
-  async function* inflated(snapz, skip, signal) {
-    const response = await get(snapz, { signal });
-    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-    const size = Number(response.headers.get("content-length")) || 0;
-    let got = 0;
-    const whole = new TransformStream({
-      transform(c, to) { got += c.length; to.enqueue(c); },
-      flush() { if (got < size && !response.headers.get("content-encoding")) throw new Error(`the transfer of ${snapz.slice(snapz.lastIndexOf("/") + 1)} ended early: received ${got} of ${size} bytes`); },
-    });
-    const reader = response.body.pipeThrough(whole).pipeThrough(new DecompressionStream("gzip")).getReader();
-    for (let r = await reader.read(); !r.done; r = await reader.read()) {
-      const n = Math.min(skip, r.value.length);
-      skip -= n;
-      if (n < r.value.length) yield r.value.subarray(n);
-    }
-  }
-
   /** qed64's one fetch: a Response over the region, or the .snapz's own. */
   self.fetch = async (url, init) => {
     const snapz = String(url);
-    if (!(parts > 1 && bytes > 0 && transfer > 0)) return get(snapz, init);
+    if (!useParts) return get(snapz, init);
     const abort = new AbortController(), workers = [];
     const stop = () => { live = false; abort.abort(); for (const w of workers) w.terminate(); };
-    let chunks = decode(snapz, abort.signal, workers), first, handed = 0;
+    const chunks = decode(snapz, abort.signal, workers);
+    let first;
     live = true;
     try {
       first = await chunks.next();
@@ -206,24 +195,26 @@ if (new URL(self.location.href).searchParams.has("decoder")) {
       console.warn(`[snapshot-parts] ${error.message}: fetching the .snapz instead`);
       return get(snapz, init);
     }
-    const hand = (c, r) => { if (r.done) { stop(); c.close(); } else { handed += r.value.length; c.enqueue(r.value); } };
+    const hand = (c, r) => { if (r.done) { stop(); c.close(); } else c.enqueue(r.value); };
     return new Response(new ReadableStream({
       start(c) { hand(c, first); },
       async pull(c) {
-        let r;
         try {
-          r = await chunks.next();
+          hand(c, await chunks.next());
         } catch (error) {
           stop();
-          if (!(error instanceof NoParts)) throw error;
-          console.warn(`[snapshot-parts] ${error.message}: the rest comes from the .snapz`);
-          chunks = inflated(snapz, handed, new AbortController().signal);
-          r = await chunks.next();
+          if (error instanceof NoParts) {
+            console.warn(`[snapshot-parts] ${error.message}: fetching the .snapz instead, from the start`);
+            useParts = false;
+            again = true;
+          }
+          throw error;
         }
-        hand(c, r);
       },
       cancel: stop,
     }, { highWaterMark: 0 }), { headers: { "Content-Type": "application/octet-stream" } });
   };
   importScripts("/workers/snapshot-prefetch.worker.js");
+  begin = self.onmessage;
+  self.onmessage = (e) => { request = e; return begin(e); };
 }

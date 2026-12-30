@@ -1,20 +1,22 @@
 /* A small compacted region for the tests, written as Lean 4.36's compactor writes one
  * (src/runtime/compact.cpp): names, levels and expressions with their cached hashes,
- * arrays, strings, scalar arrays, closures, a thunk, in the order of its walk. */
+ * arrays, strings, scalar arrays, big numbers, closures, a thunk, a reference, in the order
+ * of its walk. */
 const BASE = 0x30cec1ec0000n, HEADER = 0x68, M64 = (1n << 64n) - 1n;
 
 /** Objects are plain values: a number is a boxed scalar; `{ tag, slots, raw }` a
- * constructor; `{ array }`, `{ string }`, `{ bytes }`, `{ closure }`, `{ thunk }` the others.
+ * constructor; `{ array }`, `{ string }`, `{ bytes }`, `{ closure }`, `{ thunk }`, `{ ref }`,
+ * `{ digits }` (a big number's, 32 bits each) the others.
  * The same value twice is the same object. */
 export const ctor = (tag, slots, raw = Buffer.alloc(0)) => ({ tag, slots, raw });
 const u64 = (...v) => { const b = Buffer.alloc(8 * v.length); v.forEach((x, i) => b.writeBigUInt64LE(BigInt(x) & M64, 8 * i)); return b; };
 
-/** The region with this root. */
-export function region(root) {
+/** The region with this root, for the address `base`. */
+export function region(root, base = BASE) {
   const chunks = [], placed = new Map(), closures = [];
   let at = HEADER;
-  const word = (v) => (typeof v === "number" ? BigInt(v) * 2n + 1n : BASE + BigInt(placed.get(v)));
-  const kids = (o) => o.slots ?? o.array ?? o.closure ?? (o.thunk !== undefined ? [o.thunk] : []);
+  const word = (v) => (typeof v === "number" ? BigInt(v) * 2n + 1n : base + BigInt(placed.get(v)));
+  const kids = (o) => o.slots ?? o.array ?? o.closure ?? (o.thunk !== undefined ? [o.thunk] : o.ref !== undefined ? [o.ref] : []);
   const head = (cs, other, tag) => { const b = Buffer.alloc(8); b.writeUInt16LE(cs, 4); b[6] = other; b[7] = tag; return b; };
   const bytesOf = (o) => {
     if (o.slots) return Buffer.concat([head(8 + 8 * o.slots.length + o.raw.length, o.slots.length, o.tag), u64(...o.slots.map(word)), o.raw]);
@@ -22,6 +24,8 @@ export function region(root) {
     if (o.closure) return Buffer.concat([head(24 + 8 * o.closure.length, 0, 245), u64(o.fn ?? 77, 0x20003 + o.closure.length * 65536, ...o.closure.map(word))]);
     if (o.string !== undefined) { const s = Buffer.from(o.string + "\0"); return Buffer.concat([head(1, 0, 249), u64(s.length, s.length, [...o.string].length), s]); }
     if (o.bytes) return Buffer.concat([head(1, 1, 248), u64(o.bytes.length, o.bytes.length), o.bytes]);
+    if (o.digits) return Buffer.concat([head(32 + 4 * o.digits.length, 0, 250), u64(0, o.digits.length, base + BigInt(at + 32)), Buffer.from(Uint32Array.from(o.digits).buffer)]);
+    if (o.ref !== undefined) return Buffer.concat([head(16, 0, 253), u64(word(o.ref))]);
     return Buffer.concat([head(24, 0, 251), u64(word(o.thunk), 0)]);
   };
   const stack = [{ o: root, next: 0 }];
@@ -37,9 +41,9 @@ export function region(root) {
   }
   const header = Buffer.alloc(HEADER), count = Buffer.alloc(4);
   header.write("olean");
-  header.writeBigUInt64LE(BASE, 0x50);
+  header.writeBigUInt64LE(base, 0x50);
   header.writeBigUInt64LE(BigInt(at - 0x58), 0x58);
-  header.writeBigUInt64LE(BASE + BigInt(placed.get(root)), 0x60);
+  header.writeBigUInt64LE(base + BigInt(placed.get(root)), 0x60);
   count.writeUInt32LE(closures.length);
   return Buffer.concat([header, ...chunks, count, u64(...closures), Buffer.from("wasm-main")]);
 }
@@ -69,7 +73,7 @@ export function lam(binder, type, body) {
 
 /** A region of a few hundred kilobytes with most kinds of objects. With `lawful`, names
  * and expressions carry the fields Lean gives them; without, arbitrary ones. */
-export function sampleRegion({ size = 3000, seed = 1, lawful = true } = {}) {
+export function sampleRegion({ size = 3000, seed = 1, lawful = true, base = BASE } = {}) {
   let r = seed;
   const rnd = (n) => { r = (Math.imul(r, 1103515245) + 12345) >>> 0; return (r >>> 8) % n; };
   const any = (o) => { if (!lawful) o.raw.writeBigUInt64LE(low(BigInt(rnd(1 << 24)) * 0x9E3779B97F4A7C15n * BigInt(1 + rnd(1 << 24)))); return o; };
@@ -81,7 +85,7 @@ export function sampleRegion({ size = 3000, seed = 1, lawful = true } = {}) {
   for (let i = 0; i < size; i++) {
     exprs.push(any(i % 5 ? app(pick(), pick()) : lam(some(), pick(), pick())));
     if (i % 10 === 0) rows.push(ctor(0, [some(), pick(), { array: Array.from({ length: rnd(6) }, pick) }], Buffer.from([1, i & 255, 0])));
-    if (i % 100 === 0) rows.push({ closure: [pick(), rnd(9)], fn: 1000 + rnd(5) }, { thunk: pick() }, { bytes: Buffer.from(Array.from({ length: rnd(30) }, () => rnd(256))) });
+    if (i % 100 === 0) rows.push({ closure: [pick(), rnd(9)], fn: 1000 + rnd(5) }, { thunk: pick() }, { bytes: Buffer.from(Array.from({ length: rnd(30) }, () => rnd(256))) }, { digits: Array.from({ length: 2 + rnd(3) }, () => 1 + rnd(1 << 24)) }, { ref: pick() });
   }
-  return region(ctor(0, [{ array: rows }, { array: [] }, 5]));
+  return region(ctor(0, [{ array: rows }, { array: [] }, 5]), base);
 }

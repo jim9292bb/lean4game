@@ -70,13 +70,24 @@ with are the same, checked by the same digests and sizes. Every copy is optional
   between them, for `lag`. gzip sees bytes; `wasm/region-codec` walks the objects in the
   order the compactor wrote them, predicts what each points to, and leaves out the
   hashes Lean can compute (`wasm/region-codec/README.md`). The page reads
-  `<name>.<digest>.g1-NNN.snapz` through `client/public/snapshot-parts.worker.js`,
+  `<name>.<digest>.g2-NNN.snapz` through `client/public/snapshot-parts.worker.js`,
   which wraps qed64's prefetch worker and decodes on up to six threads while the parts
-  arrive. The region it stores is the same, byte for byte: every segment carries a
-  checksum, and the script decodes what it made and compares before it keeps it.
+  arrive. The region it stores is the same but for its base: the pointers are for the
+  address the checker loads it at (next point). Every segment carries a checksum, and the
+  script decodes what it made, moves it back and compares it with the `.snapz` byte for
+  byte before it keeps it.
+- **The address.** Lean uses a region as it is when it lies at the base in its header, and
+  else rewrites every pointer in it first: 74 million for `lag`, 0.7 s at every boot. In
+  the browser a region goes to memory Lean's allocator hands out, the same address at
+  every boot of one runtime. `LOADED_AT` in `scripts/compress-artifacts.mjs` has it by build
+  id. For a new runtime: boot a game, set a breakpoint or a log in `lean.worker.js` where it
+  allocates the region's buffer, and add the number; without one the script says so and the
+  region keeps its base. Checked by the runtime's own line in the page's console,
+  `[WASM PROFILE] region relocation walk: 0 ms`. A wrong or missing address costs those 0.7 s
+  and nothing else. A region stored before 2027 keeps its old base until it is fetched again.
 - **The `.snapz` stays.** It answers as before, and is what the page takes when a part is
-  missing, a segment decodes to other bytes or there is no memory to decode in (from
-  where the parts stopped, when some had been stored), and what the checker streams
+  missing, a segment decodes to other bytes or there is no memory to decode in (from the
+  start: its pointers are for another base), and what the checker streams
   without OPFS. A region the codec does not know (a new Lean's layout) gets no parts, and
   the script says so.
 - **What it costs.** Decoding takes about 13 s of one 2.1 GHz server core for `lag`, 4 s on
@@ -84,8 +95,8 @@ with are the same, checked by the same digests and sizes. Every copy is optional
   loads the region only after that. The browser's peak was 2.6 GB, 2.2 GB with the `.snapz`.
 - **Why parts.** They decode side by side, and a cut costs only the parts under way, 2 to
   6 MB each: a reload finds the others in the HTTP cache.
-- **Another format.** Raise `FORMAT` in `region-codec.c` and `GRAPH_FORMAT` in
-  `infra/site-objects.mjs`, and the `g1` in the page's worker: parts are cached for a year
+- **Another format, or another address.** Raise `FORMAT` in `region-codec.c` and `GRAPH_FORMAT` in
+  `infra/site-objects.mjs`, and the `g2` in the page's worker: parts are cached for a year
   under their names.
 - **Why the names end in `.snapz`.** Every service worker of this site, installed
   ones too, leaves those requests to the network. Any other name it would cache a
@@ -447,7 +458,7 @@ immutable prefix.
 - `curl -s …/snapshots/index.json | cmp - client/public/snapshots/index.json`
   from the deployed commit → no output (the deploy's index, not R2's), and
   `curl -sI` of it → `must-revalidate`.
-- `curl -s -o /dev/null -D - …/snapshots/<name>.<digest>.g1-000.snapz` → 200,
+- `curl -s -o /dev/null -D - …/snapshots/<name>.<digest>.g2-000.snapz` → 200,
   `content-length` the first number of the entry's `graphParts`, no `content-encoding`;
   a gzip runtime part neither.
 - Open `/#/g/hhu-adam/NNG4/world/Tutorial/level/1`: first visit downloads

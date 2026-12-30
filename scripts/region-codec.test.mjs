@@ -10,8 +10,9 @@ import { GRAPH_FORMAT } from "../infra/site-objects.mjs";
 import { RegionRefused, decodeRegion, encodeRegion } from "./region-codec.mjs";
 import { ctor, region, sampleRegion } from "./sample-region.mjs";
 
-const encode = (raw, slice = 1 << 16) => encodeRegion(raw.length, (v) => { v.set(raw); }, { slice, threads: 2 });
-const decode = async (parts) => { const v = await decodeRegion(parts, { threads: 2 }); return Buffer.from(v.buffer, v.byteOffset, v.length); };
+const encode = (raw, slice = 1 << 16, base = undefined) => encodeRegion(raw.length, (v) => { v.set(raw); }, { slice, threads: 2, base });
+const bufferOf = (v) => Buffer.from(v.buffer, v.byteOffset, v.length);
+const decode = async (parts) => bufferOf((await decodeRegion(parts, { threads: 2 })).region);
 const file = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url));
 
 test("a region comes back byte for byte, in one segment or in many", async () => {
@@ -21,6 +22,20 @@ test("a region comes back byte for byte, in one segment or in many", async () =>
       const parts = await encode(raw, slice);
       assert.equal(parts.length > 2, slice < raw.length, `${parts.length} parts`);
       assert.ok((await decode(parts)).equals(raw), `slice ${slice}`);
+    }
+  }
+});
+
+test("with an address, the parts hold the region Lean would have baked there", async () => {
+  const raw = sampleRegion();
+  for (const base of [56692736n, 1n << 32n, (1n << 40n) + 8n, 0x7ffe00000000n]) { // Lean's in a browser is below 2^32, where the decoder's own ids are
+    const there = sampleRegion({ base });
+    assert.ok(!there.equals(raw));
+    for (const slice of [1 << 24, 1 << 13]) {
+      const { region: back, moveTo } = await decodeRegion(await encode(raw, slice, base), { threads: 2 });
+      assert.ok(bufferOf(back).equals(there), `at ${base}, slice ${slice}`);
+      moveTo(raw.readBigUInt64LE(0x50));
+      assert.ok(bufferOf(back).equals(raw), `and back from ${base}`);
     }
   }
 });
@@ -63,7 +78,11 @@ test("a region the codec does not know is refused", async () => {
     "a pointer past itself": edit((b) => { b.copy(b, raw.length - 200, raw.length - 200); const at = Number(b.readBigUInt64LE(0x60) - b.readBigUInt64LE(0x50)); b.writeBigUInt64LE(b.readBigUInt64LE(0x60) + 8n, at + 8); }),
     "a root inside an object": edit((b) => { b.writeBigUInt64LE(b.readBigUInt64LE(0x60) + 8n, 0x60); }),
     "cut short": raw.subarray(0, raw.length >> 1),
-  })) await assert.rejects(encode(bytes), RegionRefused, what);
+    "a big number whose digits are elsewhere": edit((b) => { for (let p = first; ; p += 8) if (b[p + 7] === 250 && b.readBigUInt64LE(p + 24) === b.readBigUInt64LE(0x50) + BigInt(p + 32)) { b.writeBigUInt64LE(b.readBigUInt64LE(p + 24) + 8n, p + 24); return; } }),
+  })) {
+    if (!what.startsWith("a big number")) await assert.rejects(encode(bytes), RegionRefused, what); // as it is, those are bytes like any
+    await assert.rejects(encode(bytes, 1 << 16, 4096n), RegionRefused, `${what}, moved`);
+  }
 });
 
 test("the committed module is the committed source's, and its format is the one in the parts' names", () => {

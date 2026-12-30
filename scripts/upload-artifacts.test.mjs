@@ -196,8 +196,8 @@ test("compressed copies: the gzip runtime parts go under the site's snapshots/ru
 test("compressed copies: one that is missing, of another size or of another runtime refuses before any rclone call, naming the script", () => {
   for (const [name, mutate, message] of [
     ["a gzip part missing", () => fs.rmSync(pub(`runtime/chunks/${GZ_PART}`)), /^MISSING: client\/public\/runtime\/chunks\/lean\.wasm\..*\.gz\.part-000 — run scripts\/compress-artifacts\.mjs$/m],
-    ["a graph part missing", () => fs.rmSync(pub(`snapshots/${GRAPH[1]}`)), /^MISSING: .*nng4\.0123456789abcdef\.g1-001\.snapz — run/m],
-    ["a graph part cut short", () => fs.writeFileSync(pub(`snapshots/${GRAPH[1]}`), "gra"), /^3 bytes, not 5: .*\.g1-001\.snapz — run/m],
+    ["a graph part missing", () => fs.rmSync(pub(`snapshots/${GRAPH[1]}`)), /^MISSING: .*nng4\.0123456789abcdef\.g2-001\.snapz — run/m],
+    ["a graph part cut short", () => fs.writeFileSync(pub(`snapshots/${GRAPH[1]}`), "gra"), /^3 bytes, not 5: .*\.g2-001\.snapz — run/m],
     ["a head part alone in the index", () => { const index = JSON.parse(fs.readFileSync(pub("snapshots/index.json"), "utf8")); index.snapshots[0].graphParts.pop(); fs.writeFileSync(pub("snapshots/index.json"), json(index)); }, /its graphParts is \[4\], not the sizes of a head part .* — run/],
     ["a gzip manifest of another runtime", () => fs.writeFileSync(pub("runtime/runtime-manifest.gzip.json"), fs.readFileSync(pub("runtime/runtime-manifest.gzip.json"), "utf8").replace(NEW, OLD)), /runtime-manifest\.gzip\.json: it describes runtime wasm64-d77d34b97592d014, .* — run/],
   ]) {

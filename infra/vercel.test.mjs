@@ -20,7 +20,7 @@ const PATHS = [
   "/data/g/ZRTMRH/LinearAlgebraGame/game.json",
   "/runtime/runtime-manifest.json", "/runtime/chunks/lean.wasm.0c8b8b141637125c3184.gz.part-003",
   "/profiles/index.json", "/snapshots/index.json",
-  "/snapshots/lag.523f6c83e9802d87.snapz", "/snapshots/lag.523f6c83e9802d87.g1-000.snapz",
+  "/snapshots/lag.523f6c83e9802d87.snapz", "/snapshots/lag.523f6c83e9802d87.g2-000.snapz",
 ];
 
 test("every path is cross-origin isolated, under the Worker's policy", () => {
