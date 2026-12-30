@@ -1,7 +1,7 @@
 /* What a game's players cannot meet, taken out of its environment one declaration and one
  * lemma of the automation at a time. Mathlib's files mix what a game needs with what it
  * does not, so whole files are a poor measure: for the Linear Algebra Game this leaves
- * 176,000 of 393,000 declarations, and of 899 MB 538. scripts/trim-snapshots.mjs runs it
+ * 156,000 of 393,000 declarations, and of 899 MB 450. scripts/trim-snapshots.mjs runs it
  * after scripts/trim-region.mjs for a game with a file in wasm/trim; wasm/DEPLOY.md,
  * "Pruned snapshots", says what was measured and compared.
  *
@@ -22,6 +22,12 @@
  * so on until nothing changes. Last, each theorem about nothing but what stays is kept as
  * well: a player may know it by name.
  *
+ * Compiled code (the interpreter's, a sixth of the bytes) is apart from that: a function
+ * stays when something can run it, not when its declaration stays. What can: an initializer,
+ * a table that Lean or the editor looks names up in, a closure in Lean's state, code that
+ * is compiled in a proof (a tactic's configuration, a hint of the game's), a function that
+ * stays.
+ *
  * What a game is about is in wasm/trim/<snapshot>.json, by Lean's module names ("A.B" is
  * that module and all below it, "A.B*" all that begin so):
  *
@@ -34,6 +40,12 @@
  *             it (they still do, and Lean does not run what no syntax of the game leads to):
  *             `names` by the beginning of the declaration's name, `words` anywhere in its
  *             name or module, `macros` anywhere in the name of a macro
+ *   tools     modules of tactics, commands, linters and attributes that no player of the
+ *             game has a use for: their code goes, and so do the closures over it in Lean's
+ *             state, with the entry of the list or table that holds each. An initializer of
+ *             theirs that adds an extension stays, for Lean knows an extension by its place.
+ *             `except` are modules below them that are not, `keep` words in the names of
+ *             functions that stay all the same
  *   names     the declarations that the game's Lean source names, its proofs and hints
  *             included, which the baked region does not hold
  *             (scripts/trim-snapshots.mjs --names <source directory> writes them) */
@@ -49,6 +61,8 @@ const quote = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const NEVER = /$^/;
 /** Modules, as the file above names them. */
 const modulesOf = (list = []) => (list.length ? new RegExp(`^(${list.map((m) => (m.endsWith("*") ? quote(m.slice(0, -1)) : `${quote(m)}(\\.|$)`)).join("|")})`) : NEVER);
+/** Whether a module is one of `modules` and none of `except`. */
+const isAmong = ({ modules, except } = {}) => { const has = modulesOf(modules), not = modulesOf(except); return (module) => has.test(module) && !not.test(module); };
 const beginningWith = (list = []) => (list.length ? new RegExp(`^(${list.map(quote).join("|")})`) : NEVER);
 const withAny = (list = []) => (list.length ? new RegExp(list.map(quote).join("|")) : NEVER);
 
@@ -74,6 +88,14 @@ const GENERATED = new RegExp(`^(${[
 ].map((r) => r.source).join("|")})$`);
 /** The default of a field a structure inherits hangs below a name that is no declaration. */
 const DEFAULT = /^_(inherited_default|default|autoParam)/;
+/** The types Lean and its tools are made of (syntax, expressions, monads), as the beginning
+ * of a name with a dot after it: no proof takes one apart, so what Lean generates for them
+ * is not looked up. Of Lean's and Std's names, some serve proofs. */
+const MACHINERY = new RegExp([
+  /^Lean\.(?!Grind|Omega|Order|Data|RArray|Loop|Int|Nat|Bool|Internal|reduce|of|HEq|injEq)/,
+  /^Std\.(?!Refl|Irrefl|Symm|Antisymm|Asymm|Total|Commutative|Associative|Idempotent\w*|Lawful\w*|Trichotomous|Trans|IdentityElem)\w+\./,
+  /^(Aesop|Qq|ProofWidgets|ImportGraph|Plausible|GameServer|I18n|Lake|Cli|Batteries\.(Tactic|Linter|CodeAction|BinomialHeap|RBMap|RBNode|UnionFind))\./,
+].map((r) => r.source).join("|"));
 
 // The tables that imported modules fill ("extensions"), by what an entry in them is.
 /** Of no use inside a proof: documentation of modules, translations between additive and
@@ -89,12 +111,30 @@ const GCONGR = /gcongrExt/;
 const BY_STATEMENT = /internalSpecMap|specMap|cbvEvalExt|homoExt|normExt$|functionTheoremsExt|morTheoremsExt|transitionTheoremsExt|lambdaTheoremsExt|^(Continuous|mono|Bound|finiteness|SetLike|finsetNonempty|Matroid|IsMultiplicative|CategoryTheory|Sym2|CStarAlgebra)$|treeTac|opExt/;
 const DISPLAY = /appUnexpanderAttribute|delabAttribute/, BY_PATTERN = /positivityExt|normNumExt/, BY_HEAD = /funPropDeclsExt|algebraizeAttr/;
 /** Facts about one declaration: they stay and go with it. */
-const ABOUT = /exportedAxiomsExt|privateConstKindsExt|impureSigExt|docStringExt|inheritDocStringExt|reducibilityCore|specExtension|monoTypeExt|structureExt|[dD]efeqAttr|protectedExt|eqnInfoExt|projectionFnInfoExt|inlineAttrs|ctorLayoutExt|metaExt|auxRecExt|sparseCasesOn|completionBlackListExt|noConfusionExt|deprecatedAttr|eprecated$|trivialStructureInfo|impureTypeExt|Match\.Extension|noncomputableExt|recExt|congrKindsExt|elabAsElim|implementedByAttr|classExtension|functionSummaries|declRangeExt|assertExists|versoDocString|eqnOptionsExt|funIndInfo|externAttr|nolint|tagExt|methodSpecsAttr|auxParentProj/;
+const ABOUT = /exportedAxiomsExt|privateConstKindsExt|impureSigExt|docStringExt|inheritDocStringExt|reducibilityCore|specExtension|monoTypeExt|structureExt|[dD]efeqAttr|protectedExt|eqnInfoExt|projectionFnInfoExt|inlineAttrs|ctorLayoutExt|metaExt|auxRecExt|sparseCasesOn|completionBlackListExt|noConfusionExt|deprecatedAttr|eprecated$|[tT]rivialStructureInfo|impureTypeExt|Match\.Extension|noncomputableExt|recExt|congrKindsExt|elabAsElim|implementedByAttr|classExtension|functionSummaries|declRangeExt|assertExists|versoDocString|eqnOptionsExt|funIndInfo|externAttr|nolint|tagExt|methodSpecsAttr|auxParentProj/;
 /** Of these, the ones that serve the declaration and not its compiled code. */
 const ABOUT_DECLARATION = /exportedAxioms|docString|translations|DocString|eqnInfo|Match|structureExt/;
 /** Every other table is read whatever the goal: all it names EXISTS. From these alone, what
  * is far from the game's subject goes: syntax, elaborators, printers, widgets. */
-const LISTS_FAR = /macroAttribute|[eE]labAttribute|parserExtension|mkCombinator|unexpander|delabAttribute|formatterAttribute|parenthesizerAttribute|userRpc|moduleRegistry|specializeAttr|exportAttr|specCache|codeAction|CodeAction|Doc/;
+const LISTS_FAR = /macroAttribute|[eE]labAttribute|parserExtension|mkCombinator|unexpander|delabAttribute|formatterAttribute|parenthesizerAttribute|userRpc|moduleRegistry|specializeAttr|exportAttr|specCache|Doc/;
+
+// Compiled code, by what runs it.
+/** Tables whose names no one runs: what serves the compiler, and what Lean's state holds as
+ * closures once a module is imported (parsers, elaborators, macros, printers). */
+const NOT_RUN = /^Lean\.Compiler\.|LCNF|metaExt|specializeAttr|implementedBy|macroAttribute|[eE]labAttribute|parserExtension|mkCombinator|formatterAttribute|parenthesizerAttribute|appUnexpander|delabAttribute|matchPatternAttr|deprecated|coeExt|symmExt|reflExt|transExt|congrExtension|customEliminator|elabAsElim|ppNoDot|defaultInstance|identifierSuggest|gameExt|inventory_|tacticAlternative|tacticDocExt|hintExtension|aliasExt|docRole|docCode|Doc/;
+/** Tables of what the editor asks for at each move of the cursor: one missing function of
+ * theirs fails the whole request. */
+const REQUESTED = /[cC]odeAction(Provider)?Ext$/;
+const INITIALIZERS = /regularInitAttr/, LEVELS = /^gameExt$/;
+/** What Lean makes for a type and reads when a term of it is elaborated. */
+const MADE = /^(_default|_autoParam|_flat_ctor|_inherited_default|_sizeOf\w*|casesOn|recOn|rec|brecOn|below|noConfusion\w*|ctorIdx|ctorElim\w*|toCtorIdx|mk|elim|default|autoParam)$/;
+/** Of these, the values of fields that a term leaves out. */
+const FILLED_IN = /^(_default|_inherited_default|_flat_ctor)$/;
+/** The compiler's own parts of a function, by the last part of the name. */
+const PART = /_(lam|spec|elam|sunfold|unsafe)|_boxed$/;
+/** What an initializer calls: to put a linter, an attribute or the like in a list; and to add an extension, an option or a reference, whose place or value others know. */
+const REGISTERS = /(addLinter|registerBuiltinAttribute|registerDerivingHandler|registerTraceClass)(\._redArg)?$/;
+const ADDS = /[eE]xtension|registerParametric|registerTag|registerEnum|registerLabel|registerSimp|registerSimproc|registerOption|Option\.register|registerInternal|mkRef|registerGetEqns|registerAttr\b|registerRpc|mkInitial/;
 
 // --------------------------------------------- names that compiled code builds --
 
@@ -282,15 +322,19 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
   const each = (table, c, visit) => { for (let i = table.from[c]; i < table.from[c + 1]; i++) visit(table.list.a[i]); };
   const spokenOf = (c) => [...statement.list.a.subarray(statement.from[c], statement.from[c + 1])];
 
-  // The tables of the extensions, each list once.
-  const tables = []; // { extension, list, module }
+  // The tables of the extensions, each once. Two with the same contents are one list: it is
+  // `shared`, and keeps what any of them has to keep.
+  const tables = [], shared = new Set(); // { extension, list, module }
   {
-    const seen = new Set();
+    const seen = new Map();
     for (const { path, data } of modules) for (const w of elements(object(field(data, 4)))) {
       const pair = object(w), list = object(field(pair, 1));
-      if (!isArray(field(pair, 1)) || seen.has(list)) continue;
-      seen.add(list);
-      tables.push({ extension: fullName(ids[object(field(pair, 0))]), list, module: moduleName(path) });
+      if (!isArray(field(pair, 1))) continue;
+      const extension = fullName(ids[object(field(pair, 0))]), of = seen.get(list);
+      if (of?.has(extension)) continue;
+      if (!of) seen.set(list, new Set([extension]));
+      else { of.add(extension); if (length(list)) shared.add(list); }
+      tables.push({ extension, list, module: moduleName(path) });
     }
   }
   const entriesOf = function* (wanted) { for (const t of tables) if (wanted.test(t.extension)) for (const w of elements(t.list)) if (isObject(w)) yield object(w); };
@@ -397,12 +441,51 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
 
   // ------------------------------------------------- what the game's players meet --
 
-  const ownModules = modulesOf(rules.own), subject = modulesOf(rules.subject), others = modulesOf(rules.other?.modules), notOther = modulesOf(rules.other?.except);
+  const ownModules = modulesOf(rules.own), subject = modulesOf(rules.subject);
   const farName = beginningWith(rules.far?.names), farWord = withAny(rules.far?.words), farMacro = withAny(rules.far?.macros);
-  const isOther = (module) => others.test(module) && !notOther.test(module);
+  const isOther = isAmong(rules.other), isTool = isAmong(rules.tools), keptOfTools = withAny(rules.tools?.keep);
   const gameNames = source === undefined ? rules.names : namesIn(source, (s) => named.has(s) && !ownModules.test(declarations[named.get(s)].module));
   const ofGame = gameNames.map((s) => named.get(s)).filter((c) => c !== undefined);
   if (gameNames.length && ofGame.length < 0.9 * gameNames.length) throw new NotTrimmable(`it has ${ofGame.length} of the ${gameNames.length} names that wasm/trim lists for the game: --names <source directory> writes them anew`);
+
+  // The interpreter's functions, by the name's number: the objects of each and the module.
+  const functions = new Map();
+  for (const { list, module } of code) for (const w of elements(list)) {
+    const o = object(w), f = ids[object(field(o, 0))], known = functions.get(f);
+    if (known) known.objects.push(o); else functions.set(f, { objects: [o], module });
+  }
+  /** The names that a function's code holds. */
+  const namesInCode = (f) => {
+    const out = [];
+    walk++;
+    for (const o of functions.get(f).objects) { mark[o] = walk; pending.push(o); }
+    while (pending.n) {
+      const o = pending.a[--pending.n];
+      if (ids[o]) { out.push(ids[o]); continue; }
+      const at = firstChild(o);
+      for (let w = at, end = at + 2 * children(o); w < end; w += 2) if (!isBoxed(w) && mark[object(w)] !== walk) { mark[object(w)] = walk; pending.push(object(w)); }
+    }
+    return out;
+  };
+  const isOfTool = (f) => functions.has(f) && isTool(functions.get(f).module) && !keptOfTools.test(fullName(f));
+
+  // The initializers, that Lean runs again at each load: pairs of what one sets (or nothing)
+  // and its code. A tool's that only registers something goes.
+  const initializers = tables.filter((t) => INITIALIZERS.test(t.extension)), idle = new Set();
+  for (const { list, module } of initializers) for (const w of elements(list)) {
+    const o = object(w), f = ids[object(field(o, 0))];
+    if (!isTool(module) || (isObject(field(o, 1)) && ids[object(field(o, 1))] > 1)) continue;
+    const seen = new Set([f]), todo = functions.has(f) ? [f] : [];
+    let registers = false, adds = false;
+    while (todo.length) for (const g of namesInCode(todo.pop())) {
+      if (seen.has(g)) continue;
+      seen.add(g);
+      const name = fullName(g);
+      if (functions.has(g) && !CORE.test(functions.get(g).module)) { if (!/_boxed$|_lam_/.test(name)) todo.push(g); }
+      else { registers ||= REGISTERS.test(name); adds ||= ADDS.test(name); }
+    }
+    if (registers && !adds) idle.add(o);
+  }
 
   const state = new Uint8Array(n), on = new Uint8Array(entries.length);
   {
@@ -432,6 +515,7 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
     const fields = new Map(); // a structure: what its record names
     for (const o of entriesOf(/(?<!Simps\.)structureExt$/)) if (isObject(field(o, 0)) && constantAt(object(field(o, 0))) >= 0) fields.set(constantAt(object(field(o, 0))), inside(object(field(o, 2))));
     const askGenerated = (id) => {
+      if (MACHINERY.test(`${fullName(id)}.`)) return;
       for (let k = firstBelow[id]; k; k = nextBeside[k]) {
         if (GENERATED.test(last[k])) { if (constant[k] >= 0) ask(constant[k], EXISTS); else askGenerated(k); }
         else if (constant[k] < 0) for (let j = firstBelow[k]; j; j = nextBeside[j]) if (constant[j] >= 0 && DEFAULT.test(last[j])) ask(constant[j], EXISTS);
@@ -441,16 +525,14 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
     // Where it begins.
     declarations.forEach((d, c) => { if (ownModules.test(d.module) || subject.test(d.module)) ask(c, MEETS); else if (SUPPORT.test(d.module)) ask(c, EXISTS); });
     for (const c of ofGame) ask(c, MEETS);
-    const isFar = (c) => farName.test(names[c]) || farWord.test(declarations[c].module) || farWord.test(names[c]);
-    for (const [extension, c] of always) if (!LISTS_FAR.test(extension) || !isFar(c)) ask(c, EXISTS);
-    const moduleOfCode = new Map();
-    for (const { list, module } of code) for (const w of elements(list)) { const f = ids[object(field(object(w), 0))]; if (!moduleOfCode.has(f)) moduleOfCode.set(f, module); }
-    const codeIn = new Map([...moduleOfCode].map(([f, module]) => [fullName(f), module]));
+    const isFar = (c) => farName.test(names[c]) || farWord.test(declarations[c].module) || farWord.test(names[c]) || isTool(declarations[c].module);
+    for (const [extension, c] of always) if (INITIALIZERS.test(extension) ? !isTool(declarations[c].module) : !LISTS_FAR.test(extension) || !isFar(c)) ask(c, EXISTS);
+    const codeIn = new Map([...functions].map(([f, { module }]) => [fullName(f), module]));
     const askQuoted = (s, ofTool) => { const c = named.get(s); if (c !== undefined && !farName.test(s)) ask(c, ofTool(s, c) ? EXISTS : MEETS); };
     for (const s of quoted.core) askQuoted(s, (_, c) => /^(Lean|Std)\./.test(s) && !isClass[c]);
     for (const [f, list] of quoted.other) {
       const module = codeIn.get(f) ?? "", macro = MACRO.test(f); // a macro may extend a tactic that stays, wherever it stands
-      if (farMacro.test(f) || (!macro && (NO_TACTIC.test(module) || farWord.test(module) || farWord.test(f)))) continue;
+      if (farMacro.test(f) || (!macro && (isTool(module) || NO_TACTIC.test(module) || farWord.test(module) || farWord.test(f)))) continue;
       const elsewhere = macro && (isOther(module) || farWord.test(module));
       for (const s of list) askQuoted(s, () => elsewhere || TOOLS.test(s));
     }
@@ -476,36 +558,91 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
 
   // ---------------------------------------------------------------- what goes --
 
-  const GONE = 1, EMPTY = 2, SEEN = 4, flags = new Uint8Array(count);
+  const GONE = 1, EMPTY = 2, SEEN = 4, SKIP = 8, HELD = 16, flags = new Uint8Array(count);
+  const LINK = shape(1, 2, 24), ROW = shape(1, 3, 32); // of a linked list: an element, the rest; of a table of names: a name, a value, the rest
   const staysNamed = (o) => constant[ids[o]] < 0 || state[constant[ids[o]]] !== 0;
 
-  // The interpreter's functions: those of a declaration that stays, all of Lean's core, what
-  // these call, and what Lean's state holds as a closure over its declaration.
-  const functions = new Map(), runs = new Uint8Array(total); // by the name's number
+  // The interpreter's functions that something can run.
+  const runs = new Uint8Array(total); // by the name's number
   {
-    const boxedOf = new Map(), byDeclaration = new Map(), todo = [];
-    const core = new Set();
-    for (const { list, module } of code) for (const w of elements(list)) {
-      const o = object(w), f = ids[object(field(o, 0))], l = functions.get(f);
-      if (l) l.push(o); else functions.set(f, [o]);
-      byDeclaration.set(o, f);
-      if (last[f] === "_boxed") boxedOf.set(parent.a[f], f);
-      if (CORE.test(module)) core.add(f);
+    const todo = [], named = new Map(), below = new Map(), byObject = new Map(); // below: a declaration's own functions and the parts of them
+    const owner = (id) => { for (; id > 1; id = parent.a[id]) if (constant[id] >= 0) return constant[id]; return -1; };
+    for (const [f, { objects }] of functions) {
+      const c = owner(f);
+      named.set(fullName(f), f);
+      if (c >= 0) { const l = below.get(c); if (l) l.push(f); else below.set(c, [f]); }
+      for (const o of objects) byObject.set(o, f);
     }
+    const boxedOf = new Map([...functions.keys()].filter((f) => last[f] === "_boxed").map((f) => [parent.a[f], f]));
     const ask = (f) => {
       if (!functions.has(f) || runs[f]) return;
       runs[f] = 1;
       todo.push(f);
       if (boxedOf.has(f)) ask(boxedOf.get(f));
     };
-    const owner = (id) => { for (; id > 1; id = parent.a[id]) if (constant[id] >= 0) return constant[id]; return -1; };
-    for (const f of functions.keys()) { const c = owner(f); if (c < 0 || state[c] || core.has(f)) ask(f); }
+    const askNamed = (s) => { if (named.has(s)) ask(named.get(s)); };
+
+    // What is compiled in a proof calls Lean's basic functions, what Lean made for a type,
+    // and what the values of the fields it leaves out name. A game's hints are compiled too.
+    for (const [f, { module }] of functions) if (constant[f] >= 0 && state[constant[f]] && /^Init(\.|$)/.test(module) && !PART.test(last[f])) ask(f);
+    for (const [c, list] of below) if (state[c]) for (const f of list) if (MADE.test(last[f])) ask(f);
+    const compiled = new Set();
+    for (let c = 0; c < n; c++) if (state[c] && FILLED_IN.test(last[ids[declarations[c].name]])) each(rest, c, (d) => compiled.add(d));
+    for (const t of tables) if (LEVELS.test(t.extension)) namesInside(t.list, (c) => compiled.add(c));
+    for (const c of compiled) for (const f of below.get(c) ?? []) ask(f);
+
+    // What Lean and the editor find by its name: initializers, tables, names that code builds.
+    for (const { list } of initializers) for (const w of elements(list)) if (!idle.has(object(w))) for (const i of [0, 1]) if (isObject(field(object(w), i))) ask(ids[object(field(object(w), i))]);
+    const isRun = (x) => ![INITIALIZERS, USELESS, ABOUT, SIMP, NOT_RUN, GRIND, GCONGR, /namespacesExt/, ...KEYED.map(([k]) => k)].some((r) => r.test(x)) && x !== IR;
+    for (const { extension, list } of tables) {
+      if (!isRun(extension)) continue;
+      const all = REQUESTED.test(extension);
+      walk++;
+      mark[list] = walk;
+      pending.push(list);
+      while (pending.n) {
+        const o = pending.a[--pending.n];
+        if (ids[o]) { if (all || !isOfTool(ids[o])) ask(ids[o]); continue; }
+        const at = firstChild(o);
+        for (let w = at, end = at + 2 * children(o); w < end; w += 2) if (!isBoxed(w) && mark[object(w)] !== walk) { mark[object(w)] = walk; pending.push(object(w)); }
+      }
+    }
+    for (const s of quoted.core) askNamed(s);
+
+    // The closures in Lean's state. A tool's goes, with the entry of the list, the table or
+    // the array that holds it, some objects further up; one in a search tree stays.
+    const closures = new Map(); // over which function
     for (let o = FIRST / 8; o < count; o = next(o)) {
       if (tag(o) !== CLOSURE) continue;
-      for (let w = firstChild(o), end = w + 2 * children(o); w < end; w += 2) if (isObject(w) && byDeclaration.has(object(w))) ask(byDeclaration.get(object(w)));
+      for (let w = firstChild(o), end = w + 2 * children(o); w < end; w += 2) if (isObject(w) && byObject.has(object(w))) closures.set(o, byObject.get(object(w)));
     }
-    while (todo.length) for (const start of functions.get(todo.pop())) {
-      const inBody = [start];
+    const HIGHEST = 7, stuck = new Set();
+    let held = new Map([...closures].filter(([, f]) => isOfTool(f)).map(([o]) => [o, [o]])); // an object: the tools' closures below it
+    for (let up = 0; up < HIGHEST && held.size; up++) {
+      const above = new Map();
+      for (const x of held.keys()) flags[x] |= HELD;
+      for (let o = FIRST / 8; o < count; o = next(o)) {
+        const at = firstChild(o), k = children(o);
+        for (let i = 0; i < k; i++) {
+          if (isBoxed(at + 2 * i) || !(flags[object(at + 2 * i)] & HELD)) continue;
+          const x = object(at + 2 * i), below = held.get(x);
+          const inTree = tag(o) === ARRAY && k === 32 && tag(x) === 0 && children(x) === 2 && isObject(field(x, 0)) && ids[object(field(x, 0))]; // a node of a persistent map: the entry's place is its key's
+          if (inTree) for (const c of below) stuck.add(c);
+          else if (tag(o) === ARRAY || (header(o) === LINK && i === 0)) flags[x] |= GONE;
+          else if (header(o) === ROW && i === 1) flags[o] |= SKIP;
+          else { const l = above.get(o); if (l) l.push(...below); else above.set(o, [...below]); }
+        }
+      }
+      for (const x of held.keys()) flags[x] &= ~HELD;
+      held = above;
+    }
+    for (const below of held.values()) for (const c of below) stuck.add(c);
+    for (const [o, f] of closures) if (!isOfTool(f) || stuck.has(o)) ask(f);
+
+    // And what these call, or name.
+    while (todo.length) {
+      const f = todo.pop(), inBody = [...functions.get(f).objects];
+      for (const s of quoted.other.get(fullName(f)) ?? []) askNamed(s);
       while (inBody.length) {
         const o = inBody.pop();
         if (flags[o] & SEEN) continue;
@@ -520,12 +657,18 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
   // the search trees too, where that is an object of its own: three fields or more, for a
   // smaller one may be shared with something else.
   const stays = new Map(); // a list: does this element stay
-  for (const { list } of code) stays.set(list, (o) => runs[ids[object(field(o, 0))]] === 1);
-  for (const { extension, list } of about) {
-    if (extension === SIGNATURES) stays.set(list, (o) => { const f = ids[object(field(o, 0))]; return functions.has(f) ? runs[f] === 1 : staysNamed(object(field(o, 0))); });
-    else stays.set(list, (o) => { const name = nameOfEntry(o); return !name || staysNamed(name) || (runs[ids[name]] === 1 && !ABOUT_DECLARATION.test(extension)); });
+  const keep = (list, test) => { const other = stays.get(list); stays.set(list, other ? (o) => other(o) || test(o) : test); };
+  {
+    const ruled = new Set([...code, ...about, ...useless, ...entries, ...initializers].map((t) => `${t.extension} ${t.list}`));
+    for (const { extension, list } of tables) if (shared.has(list) && !ruled.has(`${extension} ${list}`) && !/namespacesExt/.test(extension)) keep(list, () => true);
   }
-  for (const { list } of useless) if (length(list)) flags[list] |= EMPTY;
+  for (const { list } of code) keep(list, (o) => runs[ids[object(field(o, 0))]] === 1);
+  for (const { list } of initializers) keep(list, (o) => !idle.has(o));
+  for (const { extension, list } of about) {
+    if (extension === SIGNATURES) keep(list, (o) => { const f = ids[object(field(o, 0))]; return functions.has(f) ? runs[f] === 1 : staysNamed(object(field(o, 0))); });
+    else keep(list, (o) => { const name = nameOfEntry(o); return !name || staysNamed(name) || (runs[ids[name]] === 1 && !ABOUT_DECLARATION.test(extension)); });
+  }
+  for (const { list } of useless) if (length(list) && !shared.has(list)) flags[list] |= EMPTY;
   {
     const carried = ({ object: o }) => {
       const out = [], add = (x) => { if (!ids[x] && tag(x) < CLOSURE && children(x) >= 3) out.push(x); };
@@ -548,13 +691,13 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
       if (/grindExt$/.test(e.extension)) for (const o of objects) if (children(o) === 8) { const p = object(field(o, 3)); patterns.set(p, patterns.get(p) || on[i] === 1); }
     });
     entries.forEach((e, i) => { if (on[i]) for (const o of carried(e)) flags[o] &= ~GONE; });
-    for (const [list, set] of kept) stays.set(list, (o) => set.has(o));
+    for (const [list, set] of kept) keep(list, (o) => set.has(o));
     // grind's index holds copies of its lemmas; a copy shares its patterns, the fourth field, with the one in the list.
     for (let o = FIRST / 8; o < count; o = next(o)) if (header(o) >>> 16 === 8 && isObject(field(o, 3)) && patterns.get(object(field(o, 3))) === false) flags[o] |= GONE;
   }
   const inParallel = new Map(); // a module's declarations: their names
   for (const { data } of modules) {
-    for (const i of [1, 3]) if (isObject(field(data, i))) stays.set(object(field(data, i)), staysNamed);
+    for (const i of [1, 3]) if (isObject(field(data, i))) keep(object(field(data, i)), staysNamed);
     if (isObject(field(data, 1)) && isObject(field(data, 2))) inParallel.set(object(field(data, 2)), object(field(data, 1)));
   }
 
@@ -573,11 +716,15 @@ export function pruneRegion(bytes, rules, quoted, { source } = {}) {
   for (const map of toModule) r.keepKeys(map, (name) => staysNamed(name) || runs[ids[name]] === 1);
   for (const map of byName) r.keepKeys(map, staysNamed);
 
-  // A lemma that goes from a linked list: the list goes on with the next one.
-  const LINK = shape(1, 2, 24);
+  // What goes from a linked list or a table: it goes on with the next one.
   const follow = (w) => {
-    while (!isBoxed(w) && header(object(w)) === LINK && isObject(field(object(w), 0)) && flags[object(field(object(w), 0))] & GONE) w = field(object(w), 1);
-    return w;
+    for (;;) {
+      if (isBoxed(w)) return w;
+      const o = object(w);
+      if (header(o) === LINK && isObject(field(o, 0)) && flags[object(field(o, 0))] & GONE) w = field(o, 1);
+      else if (flags[o] & SKIP) w = field(o, 2);
+      else return w;
+    }
   };
   const count1 = (a) => a.reduce((k, x) => k + (x ? 1 : 0), 0);
   const dropped = { declarations: n - count1(state), of: n, entries: entries.length - count1(on), functions: functions.size - count1(runs) };

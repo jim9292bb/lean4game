@@ -149,14 +149,14 @@ column's:
 
 | `lag` | As baked | Trimmed | and pruned |
 |---|---|---|---|
-| Region (unpacked, in browser storage and in memory) | 1,229 MB | 899 MB | 538 MB |
-| Declarations | 393,333 | 393,333 | 175,573 |
-| `.snapz` | 357 MB | 270 MB | 146 MB |
-| Graph parts and strings (what a first visit downloads) | 85 MB | 58 MB | 32 MB |
-| First visit until the goal shows, 50 Mbit/s | | 13.1 s | 9.0 s |
-| The same at 100 Mbit/s | | 8.1 s | 6.5 s |
+| Region (unpacked, in browser storage and in memory) | 1,229 MB | 899 MB | 450 MB |
+| Declarations | 393,333 | 393,333 | 156,402 |
+| `.snapz` | 357 MB | 270 MB | 124 MB |
+| Graph parts and strings (what a first visit downloads) | 85 MB | 58 MB | 26 MB |
+| First visit until the goal shows, 50 Mbit/s | | 13.2 s | 8.2 s |
+| The same at 100 Mbit/s | | 8.0 s | 6.1 s |
 
-(Medians of three and five visits each, in turns, 40 ms round trip, a four-core server's Chromium. The 85 MB
+(Medians of five visits each, in turns, 40 ms round trip, a four-core server's Chromium. The 85 MB
 are from before the strings were a file of their own.)
 
 - **What was compared**, trimmed only: the reference solutions of the game's 44 levels all
@@ -179,7 +179,8 @@ are from before the strings were a file of their own.)
   script trims it anew, and a region of a shape the rules do not know, or a runtime whose
   table of native functions is not found, fails there, and the game can be served as baked.
   Run the comparison (`node scripts/compare-snapshots.mjs <snapshot>`: tactic cases, right and
-  wrong ones, on both snapshots) and, with its documents, the all-level sweep
+  wrong ones, on both snapshots), the one in the browser (`node scripts/e2e/compare-sites.mjs`,
+  below) and, with its documents, the all-level sweep
   (`wasm/PORTING.md` §7) before it ships. After a change of the rules: the script with
   `--renew`, then the same.
 - **Another game** needs only `"trim": true` in its row, the script, and that comparison. The
@@ -203,30 +204,54 @@ not**. What stays of `lag`, by where it comes from:
 | | Declarations that stay |
 |---|---|
 | `Mathlib/LinearAlgebra` | all 11,451 |
-| Mathlib | 109,791 of 228,236 |
-| of it `Topology`, `RingTheory`, `CategoryTheory` | 6%, 7%, 2% |
-| `Init`, `Lean`, `Std` | 55%, 41%, 8% |
+| Mathlib | 48% |
+| of it `Topology`, `RingTheory`, `CategoryTheory`, `Tactic` | 6%, 7%, 2%, 35% |
+| `Init`, `Lean`, `Std` | 53%, 17%, 5% |
 | GameServer, Aesop, the game | all |
+
+Compiled code is a matter of its own. What the interpreter runs was a sixth of the region, and
+most of it nothing in the game can run: a declaration that stays does not need its code when
+only its statement is looked at. A function stays when an initializer, a table that Lean or
+the editor looks names up in, a closure in Lean's state, code compiled in a proof, or another
+function that stays can call it. And the code of tactics, commands and linters that players
+have no use for goes with what Lean's state holds of them: `tools` in `wasm/trim/lag.json`
+lists the modules, such as those for category theory, for deriving instances, for translating
+lemmas, for widgets. Linters whose hints a player can see stay ("Try this: rwa [h]").
 
 - **It cannot make a wrong proof pass.** What stays is Mathlib's own, unchanged; what Lean
   proves with it, it proves with everything. The other way is possible: a name that is
   unknown, a tactic that does not find its lemma.
 - **What was compared**, with the snapshot as baked: `node scripts/compare-snapshots.mjs lag
-  --levels <levels.json>`. Of 4,290 inputs (the reference proofs of the 44 levels,
-  183 cases, right and wrong ones, and 50 tactics each on every level's goal and half way
-  through its proof) none passes as baked and fails now. The messages are the same but for
-  30: when `grind` fails, 28 of its reports lack a lemma about intervals in the list of what
-  it tried, and an error in Mathlib's own index that `rw?` shows as baked is gone. The 34
-  cases aside (`run_tac` code, `native_decide`, `continuity`, `fun_prop`, `plausible`) are not
-  held to that, and most differ.
+  --levels <levels.json>`. Of 4,443 inputs (the reference proofs of the 44 levels,
+  183 cases, right and wrong ones, 150 proofs with steps that do nothing or that Lean has a
+  hint about, and 50 tactics each on every level's goal and half way through its proof) none
+  passes as baked and fails now. The messages are the same but for 31: when `grind` fails, 28
+  of its reports lack a lemma about intervals in the list of what it tried, and an error in
+  Mathlib's own index that `rw?` shows as baked is gone. The 35 cases aside (`run_tac` code,
+  `trace`, `native_decide`, `continuity`, `fun_prop`, `plausible`) are not held to that, and
+  most differ.
+- **And in the browser**, with the site that serves it only trimmed:
+  `node scripts/e2e/compare-sites.mjs`. That one asks Lean what the page and an editor ask,
+  types the levels' proofs into the page and opens a new browser on each. The same but for
+  hover cards, which lose the note on how names spell a notation, and completions, which
+  offer what is there. It exists because the first pruned version passed the comparison
+  above and yet answered every request for code actions (the editor's light bulb) with
+  "internal exception #3": two tables of the same contents are one array, and what only the
+  second one needed went with the first.
+- **A browser's stack is near its end** in some proofs, as baked too: `exact?`, then `simp?`,
+  then `rw [h]` in one text, the first after the boot, can stop with "stack is exhausted" and pass
+  the second time. V8's first version of a function takes more stack than the optimized one.
+  With less to search, `exact?` ends sooner, and `rw` runs before that is ready: the smaller
+  the snapshot, the likelier. No reference proof does it, each tried as a new browser's first
+  text.
 - **What is known to differ.** Of 594 names sampled from the subject's files and those next to it,
   17 are gone, such as `Set.preimage_rangeSplitting`, `List.alternatingProd_cons` and
   `IsUnital.toCommSemiring`: Lean says "Unknown constant". `run_tac` code that uses other parts of
-  Lean, `native_decide`, `continuity`, `fun_prop` and `plausible` can fail where they worked;
-  the game teaches none of them. `exact?`, `apply?` and `rw?` look through what is there.
+  Lean, `native_decide`, `continuity`, `fun_prop` and `plausible` can fail where they worked,
+  and so does `trace "…"`; the game teaches none of them. `exact?`, `apply?` and `rw?` look through what is there.
 - **A player who needs a name that is gone** is the sign to add it, or its module, to the
-  rules file: `names`, or `subject`. Then `--renew`, the comparison and
-  `scripts/compress-artifacts.mjs`.
+  rules file: `names`, or `subject`; for a tactic that no longer runs, take its module out of
+  `tools`. Then `--renew`, both comparisons and `scripts/compress-artifacts.mjs`.
 - **After a change of the game's source**: `node scripts/trim-snapshots.mjs --only lag --renew
   --names <the game's Lean source>` writes `names` anew: the declarations that its proofs,
   statements and hints name, which the region itself does not hold. When a rebake has fewer

@@ -16,9 +16,9 @@
 //
 // The same bake, runtime and rules give the same region everywhere; when it is not the
 // `region` the entry names, the script stops and changes nothing. After a change that is
-// meant to give another one: --renew, then compare the two in the browser and with
-// scripts/compare-snapshots.mjs (wasm/DEPLOY.md, "Trimmed snapshots").
-// Three quarters of a minute for lag on four cores, in about 4 GB of memory. Then:
+// meant to give another one: --renew, then compare the two with scripts/compare-snapshots.mjs
+// and, in the browser, scripts/e2e/compare-sites.mjs (wasm/DEPLOY.md, "Trimmed snapshots").
+// About a minute for lag on four cores, in about 4 GB of memory. Then:
 // scripts/compress-artifacts.mjs.
 //
 // Usage: node scripts/trim-snapshots.mjs [--pub <dir>] [--baked <dir>] [--rules <dir>] [--renew [--names <dir>]] [--only <snapshot name>...]
@@ -126,7 +126,7 @@ async function trim(name) {
   if (sourceDir) fs.writeFileSync(rulesFile, withNames(fs.readFileSync(rulesFile, "utf8"), names));
   if (source !== kept) { fs.mkdirSync(bakedDir, { recursive: true }); fs.renameSync(source, kept); }
   // Copies of another bake or of another trim of this game: the index names none of them.
-  const others = new RegExp(`^${name}\\.[0-9a-f]{16}\\.(g\\d+-\\d+\\.)?snapz$`), stem = path.basename(url, ".snapz");
+  const others = new RegExp(`^${name}\\.[0-9a-f]{16}\\.(g\\d+-(\\d+|text\\.\\w+)\\.)?snapz$`), stem = path.basename(url, ".snapz");
   for (const f of fs.readdirSync(at("/snapshots"))) if (others.test(f) && !f.startsWith(`${stem}.`)) fs.rmSync(at(`/snapshots/${f}`));
 
   if (e.region === digest && e.digest !== entry.digest) console.log(`${name}: the region the index names, packed to other bytes by this zlib (${process.versions.zlib}): the index has the new name`);
