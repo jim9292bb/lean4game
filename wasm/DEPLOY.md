@@ -450,14 +450,15 @@ holds the Linear Algebra Game alone. No Worker, no R2, no secrets. Every other g
 tile is there and its snapshot is not, so it does not start.
 
 The build fetches the runtime and `lag` from the live site (0.47 GB, verified), trims
-the snapshot, makes the compressed copies and proves them, builds the client, and puts the gzip runtime
-manifest at the URL a boot reads. What `infra/worker.js` answers is written out in
-`vercel.json`; `infra/vercel.test.mjs` compares the two. The parts go out as
-`application/gzip` because Vercel compresses `application/octet-stream`, and the
-runtime loader refuses a part with a `Content-Encoding`. It has to be a build from
-git: the CLI uploads at most 100 MB on the free plan, and the site is 0.5 GB.
+the snapshot, makes the compressed copies and proves them, builds the client, and puts the
+compressed runtime's manifest at the URL a boot reads. What `infra/worker.js` answers is
+written out in `vercel.json`, the `Content-Encoding: br` of the brotli files too;
+`infra/vercel.test.mjs` compares the two. The parts go out as `application/gzip` because
+Vercel compresses `application/octet-stream`, and a gzip or graph part has to arrive as it
+is stored. It has to be a build from git: the CLI uploads at most 100 MB on the free plan,
+and the site is 0.5 GB.
 
-The free plan's 100 GB a month is about 1,000 first visits. This is not the live site:
+The free plan's 100 GB a month is about 1,400 first visits. This is not the live site:
 how Cloudflare caches and sends the same files is not measured here.
 
 ## Adding a game

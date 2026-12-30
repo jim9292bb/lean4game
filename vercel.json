@@ -31,11 +31,19 @@
       ]
     },
     {
+      "source": "/runtime/chunks/(.*\\.br\\.part-[0-9]+)",
+      "headers": [{ "key": "Content-Encoding", "value": "br" }]
+    },
+    {
       "source": "/snapshots/(lag\\..*\\.snapz)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
         { "key": "Content-Type", "value": "application/gzip" }
       ]
+    },
+    {
+      "source": "/snapshots/(lag\\..*-text\\.br\\.snapz)",
+      "headers": [{ "key": "Content-Encoding", "value": "br" }]
     }
   ]
 }

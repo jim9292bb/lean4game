@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { isBrotli } from "./site-objects.mjs";
 import { CONTENT_SECURITY_POLICY, isImmutable } from "./worker.js";
 
 const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
@@ -19,9 +20,9 @@ const PATHS = [
   "/", "/index.html", "/sw.js", "/api/games", "/region-codec.wasm", "/snapshot-parts.worker.js", "/workers/lean.worker.js",
   "/assets/index-D0iGDiga.js", "/assets/codicon.ttf", "/assets/extensionHost.worker-XjPZH_rn.js",
   "/data/g/ZRTMRH/LinearAlgebraGame/game.json",
-  "/runtime/runtime-manifest.json", "/runtime/chunks/lean.wasm.0c8b8b141637125c3184.gz.part-003",
+  "/runtime/runtime-manifest.json", "/runtime/chunks/lean.wasm.0c8b8b141637125c3184.gz.part-003", "/runtime/chunks/lean.wasm.0123456789abcdef0123.br.part-003",
   "/profiles/index.json", "/snapshots/index.json",
-  LAG, LAG.replace(/snapz$/, "g2-000.snapz"),
+  LAG, ...["000", "text.br", "text.gz"].map((part) => LAG.replace(/snapz$/, `g3-${part}.snapz`)),
 ];
 
 test("every path is cross-origin isolated, under the Worker's policy", () => {
@@ -49,6 +50,11 @@ test("a snapshot this site does not hold keeps no rule that would cache its 404"
  * and unencoded they arrive about a third faster. */
 test("the parts go out under a type Vercel does not compress", () => {
   const parts = PATHS.filter((p) => /\.snapz$|\.part-/.test(p));
-  assert.equal(parts.length, 3);
+  assert.equal(parts.length, 6);
   for (const path of parts) assert.equal(headersOf(path)["content-type"], "application/gzip", path);
+});
+
+test("the brotli files, and no others, say that they are", () => {
+  assert.equal(PATHS.filter(isBrotli).length, 2);
+  for (const path of PATHS) assert.equal(headersOf(path)["content-encoding"], isBrotli(path) ? "br" : undefined, path);
 });

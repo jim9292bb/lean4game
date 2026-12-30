@@ -20,27 +20,29 @@ npm run build:client
 OUT=wasm/out/vercel
 rm -rf "$OUT"; mkdir -p wasm/out
 cp -al client/dist "$OUT"
-# The URL a boot reads answers with the gzip runtime, as the Worker has it; the plain
+# The URL a boot reads answers with the compressed runtime, as the Worker has it; the plain
 # parts, which only that manifest's plain twin names, are not shipped.
 rm "$OUT/runtime/runtime-manifest.json"
 cp client/public/runtime/runtime-manifest.gzip.json "$OUT/runtime/runtime-manifest.json"
-find "$OUT/runtime/chunks" -type f ! -name '*.gz.part-*' -delete
+find "$OUT/runtime/chunks" -type f ! -name '*.gz.part-*' ! -name '*.br.part-*' -delete
 rm -f "$OUT/_headers" "$OUT/tsconfig.tsbuildinfo"
 # Every file a first visit asks for is here, with the size its manifest names.
 node --input-type=module - "$OUT" "$GAME" <<'JS'
 import fs from "node:fs";
-import { graphPartsOf } from "./infra/site-objects.mjs";
+import { graphFilesOf, isBrotli, runtimePartsOf } from "./infra/site-objects.mjs";
 const [out, game] = process.argv.slice(2);
 const json = (rel) => JSON.parse(fs.readFileSync(`${out}/${rel}`, "utf8"));
 const entry = json("snapshots/index.json").snapshots.find((s) => s.name === game);
-const chunks = Object.values(json("runtime/runtime-manifest.json").files).flatMap((f) => f.chunks);
-const parts = graphPartsOf(entry);
+const chunks = runtimePartsOf(json("runtime/runtime-manifest.json")), parts = graphFilesOf(entry);
+if (!chunks.some((c) => isBrotli(c.url))) throw new Error("the runtime has no brotli parts");
 if (!parts.length) throw new Error(`${game} has no graph parts`);
 for (const { url, bytes } of [...chunks, ...parts, { url: entry.url, bytes: entry.transfer }]) {
   const size = fs.statSync(out + url, { throwIfNoEntry: false })?.size;
   if (size !== bytes) throw new Error(`${url}: ${size} bytes, ${bytes} expected`);
 }
+// What a visit reads: of each file that is here twice, the brotli one.
+const read = (list) => list.filter((f) => isBrotli(f.url) || !/\.gz\./.test(f.url));
 const MB = (list) => (list.reduce((n, p) => n + p.bytes, 0) / 1e6).toFixed(1);
-console.log(`build-vercel: runtime ${MB(chunks)} MB, ${game} ${MB(parts)} MB in ${parts.length} parts`);
+console.log(`build-vercel: runtime ${MB(read(chunks))} MB, ${game} ${MB(read(parts))} MB in ${read(parts).length} files`);
 JS
 echo "build-vercel: $(find "$OUT" -type f | wc -l | tr -d ' ') files, $(du -sh "$OUT" | cut -f1) in $OUT"
