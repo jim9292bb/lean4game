@@ -744,7 +744,7 @@ test("gzip runtime: a part is the site's object, immutable, and never carries a 
 
 test("graph parts: each is a file under /snapshots/ like the .snapz, immutable, resumable and never with a Content-Encoding", async () => {
   const PART = graphPart(SNAPZ, 7), key = "lean4game" + PART;
-  assert.equal(PART, SNAPZ.replace(/\.snapz$/, ".g1-007.snapz"));
+  assert.equal(PART, SNAPZ.replace(/\.snapz$/, ".g2-007.snapz"));
   const env = { ...makeEnv(), ARTIFACTS: fakeBucket({ [key]: { bytes: BYTES, etag: ETAG, contentType: "application/octet-stream" } }) };
   const response = await call(env, PART, { headers: { "accept-encoding": CHROME } });
   assert.equal(response.status, 200);

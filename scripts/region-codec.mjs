@@ -1,6 +1,6 @@
 /* Runs wasm/region-codec (region-codec.c says what it does) in Node: a compacted
  * region to its graph parts and back, on every core. The browser's side is
- * client/public/region-decoder.js. */
+ * client/public/snapshot-parts.worker.js. */
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -54,12 +54,13 @@ const threadCount = (n) => n ?? Math.min(8, availableParallelism());
 
 /** A region's graph parts: the head part, then one part per about `slice` bytes. Throws
  * RegionRefused for a region the codec does not take. `fill(view)` writes the region's
- * `bytes` bytes. */
-export async function encodeRegion(bytes, fill, { slice, threads } = {}) {
+ * `bytes` bytes. With a `base` (a BigInt) the parts hold the region moved to that address,
+ * where Lean uses it as it is. */
+export async function encodeRegion(bytes, fill, { slice, threads, base } = {}) {
   const module = module_(), space = new Space(module), x = space.exports, n = threadCount(threads);
   const head = space.take(HEAD_ROOM), region = space.take(bytes);
   await fill(space.bytes(region, bytes));
-  const refused = x.prepare(head, HEAD_ROOM, region, bytes, slice);
+  const refused = (base === undefined ? 0 : x.move_to(region, bytes, base)) || x.prepare(head, HEAD_ROOM, region, bytes, slice);
   if (refused) throw new RegionRefused(REASONS[refused] ?? `reason ${refused}`);
   const count = x.segments(head), rooms = Array.from({ length: count }, (_, i) => x.encode_bytes(head, i)), room = Math.max(...rooms);
   const parts = new Array(count + 1);
@@ -73,8 +74,8 @@ export async function encodeRegion(bytes, fill, { slice, threads } = {}) {
   return parts;
 }
 
-/** The region the parts decode to, as a view on shared memory. Throws when they do not
- * decode to what was encoded. */
+/** The region the parts decode to, as a view on shared memory, and `moveTo(base)`, which
+ * gives it another base in place. Throws when they do not decode to what was encoded. */
 export async function decodeRegion(parts, { threads } = {}) {
   const module = module_(), space = new Space(module), x = space.exports, n = threadCount(threads);
   const head = space.take(HEAD_ROOM), at = parts.map((p) => { const a = space.take(p.length + 8); space.bytes(a, p.length).set(p); return a; });
@@ -89,7 +90,7 @@ export async function decodeRegion(parts, { threads } = {}) {
   await parallel(module, space, count, n, { kind: "decode", head, region, addr, at, lengths: parts.map((p) => p.length), work: slots, stacks: slots.map((s) => s.stack) }, () => {});
   for (let i = 0; i < count; i++) if (!x.finish(head, region, addr, i)) throw new Error(`segment ${i} decodes to other bytes`);
   if (!x.finish_tail(head, region)) throw new Error("the region's tail decodes to other bytes");
-  return space.bytes(region, bytes);
+  return { region: space.bytes(region, bytes), moveTo(base) { const refused = x.move_to(region, bytes, base); if (refused) throw new RegionRefused(REASONS[refused]); } };
 }
 
 if (!isMainThread && workerData?.job) {

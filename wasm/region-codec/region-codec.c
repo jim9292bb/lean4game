@@ -20,7 +20,7 @@ typedef unsigned short u16;
 typedef unsigned char u8;
 #include <wasm_simd128.h>
 
-#define FORMAT 1
+#define FORMAT 2
 #define AI static inline __attribute__((always_inline))
 #define API(name) __attribute__((export_name(#name)))
 #define likely(x) __builtin_expect(!!(x), 1)
@@ -39,18 +39,22 @@ AI u64 max64(u64 a, u64 b) { return a > b ? a : b; }
  * depth-first walk from the root completes them, the root last; then the tail:
  * where the closures' function pointers are, and the libraries they point into.
  * An object is a header word (rc = 0, size, other, tag) and its fields; a pointer
- * is `base` + the target's offset, a scalar is odd. */
+ * is `base` + the target's offset, a scalar is odd. Lean uses a region as it is only at
+ * the address `base` says; anywhere else it first rewrites every pointer. So `move_to`
+ * gives a region the base it will be loaded at, before it is encoded. */
 enum { FIRST = 0x68, H_BASE = 0x50, H_ROOT = 0x60, CLOSURE_BIAS = 0x58 };
 enum { CTOR_MAX = 244, CLOSURE = 245, ARRAY = 246, SARRAY = 248, STRING = 249, MPZ = 250, THUNK = 251, TASK = 252, REF = 253 };
 
 /* An object's kind: what its header word says, and what that means for its layout. */
 typedef struct { u8 tag, other; u16 cs; u32 slots, raw, rawBytes, base, total; u8 var, app, form, pad; } Kind;
 #define MAXK 510
+/* The base while decoding: an id that is not a pointer yet is below 2^32, and home can be too. */
+#define FAR (1ull << 40)
 /* An object the walk is inside of. `from`: the slots before it were an earlier segment's. */
 typedef struct { u32 kind, slots, next, from, first, role, strong, weak, prev, spine; u64 at; } Frame;
 typedef struct { u64 at, sum; u32 objects, frames, nframes, pad; } Segment; /* frames: an offset from the Head */
 typedef struct { /* what every segment's coder reads: the head part, unpacked */
-  u64 base, bytes, end; u32 headerAt, nk, app, nseg, closures, closuresSeen, maxDepth, maxSlots, maxApps, objects, tailLen, listed;
+  u64 base, home, bytes, end; /* home: the region's base. base: the one of the words in memory, home or, until finish(), FAR */ u32 headerAt, nk, app, nseg, closures, closuresSeen, maxDepth, maxSlots, maxApps, objects, tailLen, listed;
   Kind K[MAXK + 1]; u16 byHeader[1 << 12]; u8 tailBytes[1 << 16];
   /* then: Segment[nseg + 1], u32 cur[nseg + 1][nk], Frame[] */
 } Head;
@@ -385,7 +389,7 @@ API(read_head) u32 read_head(Head*g, u32 room, const u8*p, u32 len) {
   if (len < 24 || rd64(p) != 0x006870617267344cull /* "L4graph\0" */ || p[8] != FORMAT || checksum(p, len - 8) != rd64(p + len - 8)) return 0;
   In in = { p + 9, p + len - 8 };
   __builtin_memset(g, 0, sizeof *g);
-  g->base = rd64(take(&in, 8)); g->bytes = get(&in); g->end = get(&in); g->nk = (u32)get(&in); NEED(g->nk <= MAXK && g->bytes < 1ull << 32 && g->end <= g->bytes);
+  g->base = FAR; g->home = rd64(take(&in, 8)); g->bytes = get(&in); g->end = get(&in); g->nk = (u32)get(&in); NEED(g->nk <= MAXK && g->bytes < 1ull << 32 && g->end <= g->bytes);
   u32 number = 1;
   for (u32 k = 1; k < g->nk; k++) { Kind*K = &g->K[k]; NEED(describe(K, rd32(take(&in, 4)))); K->base = number; K->total = (u32)get(&in); NEED(K->total < 1u << 30 && number < 1u << 30); number += K->total; if (K->app) g->app = k; }
   g->objects = number - 1; g->nseg = (u32)get(&in); g->maxDepth = (u32)get(&in); g->maxSlots = (u32)get(&in);
@@ -433,10 +437,10 @@ API(decode_step) u32 decode_step(Head*g, Work*s, u8*R, u32*addr, u32 seg, u32 ob
 /* Bytes decode_begin needs behind a Work for a segment's exceptions. */
 API(exception_bytes) u32 exception_bytes(const u8*p, u32 len) { In in = { p, p + len }; return (u32)get(&in) * 8 + 16; }
 
-/* The references into earlier segments and the cached fields, in file order (a field
- * needs its children's). 1 when the segment is then what was encoded. */
+/* The references into earlier segments, every pointer's base, and the cached fields, in
+ * file order (a field needs its children's). 1 when the segment is then what was encoded. */
 API(finish) u32 finish(Head*g, u8*R, const u32*addr, u32 seg) {
-  const Segment*S = segs(g) + seg; const u64 base = g->base, end = S[1].at; u8*list = R + (u32)g->end + 4;
+  const Segment*S = segs(g) + seg; const u64 home = g->home, end = S[1].at; u8*list = R + (u32)g->end + 4;
   for (u64 p = S->at; p < end;) {
     u8*q = R + (u32)p; const u32 tag = q[7], form = rd32(q); u32 n = 0; u64 size = (rd16(q + 4) + 7) & ~7u;
     if (tag <= CTOR_MAX) n = q[6];
@@ -444,8 +448,8 @@ API(finish) u32 finish(Head*g, u8*R, const u32*addr, u32 seg) {
     else if (tag == CLOSURE) { n = (rd16(q + 4) - 24) / 8; if (g->listed) { NEED(g->closuresSeen < g->closures); wr64(list + 8 * g->closuresSeen++, p - CLOSURE_BIAS); } }
     else if (tag >= THUNK) n = 1;
     u8*z = q + slots_at(tag);
-    for (u32 i = 0; i < n; i++) { u64 w = rd64(z + 8 * i); if (!(w & 1) && !(w >> 32)) { NEED(w / 2 <= g->objects); wr64(z + 8 * i, base + 8ull * addr[w / 2]); } }
-    if (form) { wr32(q, 0); wr64(z + 8 * n, form_value(form, R, base, q)); }
+    for (u32 i = 0; i < n; i++) { u64 w = rd64(z + 8 * i); if (w & 1) continue; if (!(w >> 32)) { NEED(w / 2 <= g->objects); w = FAR + 8ull * addr[w / 2]; } wr64(z + 8 * i, w - FAR + home); }
+    if (form) { wr32(q, 0); wr64(z + 8 * n, form_value(form, R, home, q)); }
     p += size;
   }
   return checksum(R + (u32)S->at, end - S->at) == S->sum;
@@ -486,6 +490,24 @@ static u32 form_of(const Head*g, const u8*R, const u8*q, const Kind*K) {
   return F_NONE;
 }
 
+/* Gives the region in R the base `to`: every pointer in it, and its header's two. An mpz's
+ * is to its own digits. 0, or why it is not a region this codec takes: prepare's reasons. */
+API(move_to) u32 move_to(u8*R, u32 bytes, u64 to) {
+  if (bytes < FIRST + 16 || rd32(R) != 0x61656c6f || R[4] != 'n' || to & 7) return 1;
+  const u64 base = rd64(R + H_BASE), root = rd64(R + H_ROOT) - base; if (root < FIRST || root > bytes - 8 || root & 7) return 1;
+  for (u64 p = FIRST; p <= root;) {
+    u8*q = R + (u32)p; const u32 tag = q[7]; const int var = tag == ARRAY || tag == STRING || tag == SARRAY; if (p + (var ? 24 : 8) > bytes) return 2;
+    const u64 cs = rd16(q + 4); u64 n = 0, at = slots_at(tag); if (var ? rd64(q + 8) > bytes : cs < 8) return 2;
+    if (tag <= CTOR_MAX) n = q[6]; else if (tag == ARRAY) n = rd64(q + 8); else if (tag == CLOSURE) n = cs < 24 ? 0 : (cs - 24) / 8;
+    else if (tag == THUNK || tag == TASK || tag == REF) n = 1; else if (tag == MPZ) { n = 1; at = 24; } else if (!var) return 2;
+    const u64 size = obj_size(q); if (p + size > bytes || at + 8 * n > size) return 2;
+    if (tag == MPZ && rd64(q + 24) != base + p + 32) return 3;
+    for (u64 i = 0; i < n; i++) { const u64 w = rd64(q + at + 8 * i); if (w & 1) continue; if (w - base >= bytes) return 3; wr64(q + at + 8 * i, w - base + to); }
+    p += size;
+  }
+  wr64(R + H_BASE, to); wr64(R + H_ROOT, to + root); return 0;
+}
+
 /* Reads the region in R, `bytes` long, and lays out segments of about `slice` bytes in
  * the Head. Writes each object's number into its rc word: the region is the encoder's
  * from here on. 0, or why this codec does not take the region:
@@ -494,8 +516,8 @@ static u32 form_of(const Head*g, const u8*R, const u8*q, const Kind*K) {
 API(prepare) u32 prepare(Head*g, u32 room, u8*R, u32 bytes, u32 slice) {
   __builtin_memset(g, 0, sizeof *g);
   if (bytes < FIRST + 16 || rd32(R) != 0x61656c6f || R[4] != 'n') return 1;
-  const u64 base = g->base = rd64(R + H_BASE), root = rd64(R + H_ROOT) - base; g->bytes = bytes;
-  if (base >> 32 == 0 || base >> 60 || base & 7 || root < FIRST || root > bytes - 8 || root & 7) return 1;
+  const u64 base = g->base = g->home = rd64(R + H_BASE), root = rd64(R + H_ROOT) - base; g->bytes = bytes;
+  if (base >> 60 || base & 7 || root < FIRST || root > bytes - 8 || root & 7) return 1;
   Segment*S = segs(g); u32 nseg = 0; const u32 most = (room - sizeof(Head)) / 4 / sizeof(Segment); u64 p = FIRST, last = 0; S[0].at = p; g->nk = 1;
   while (p <= root) {
     last = p;
@@ -553,7 +575,7 @@ API(prepare) u32 prepare(Head*g, u32 room, u8*R, u32 bytes, u32 slice) {
 AI u8* put(u8*o, u64 v) { for (; v > 127; v >>= 7) *o++ = (u8)v | 128; *o++ = (u8)v; return o; }
 /* The head part. Its size; `R` is prepare's. */
 API(write_head) u32 write_head(Head*g, const u8*R, u8*out) {
-  u8*o = out; wr64(o, 0x006870617267344cull); o[8] = FORMAT; wr64(o + 9, g->base); o += 17;
+  u8*o = out; wr64(o, 0x006870617267344cull); o[8] = FORMAT; wr64(o + 9, g->home); o += 17;
   o = put(o, g->bytes); o = put(o, g->end); o = put(o, g->nk);
   for (u32 k = 1; k < g->nk; k++) { const Kind*K = &g->K[k]; wr32(o, header_word(K)); o = put(o + 4, K->total); }
   o = put(o, g->nseg); o = put(o, g->maxDepth); o = put(o, g->maxSlots);

@@ -413,7 +413,7 @@ test("compressed copies: a gzip manifest of the release's runtime pairs, and its
   answers.delete(parts[1].url);
   assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: \/snapshots\/runtime\/lean\.wasm\..*part-001: HTTP 404 .* upload it first/);
   answers.set(graph[1].url, { statuses: [200], length: 701 });
-  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: .*\.g1-001\.snapz: .* answers 701 bytes, the tracked files say 700/);
+  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: .*\.g2-001\.snapz: .* answers 701 bytes, the tracked files say 700/);
 });
 
 test("compressed copies: every HEAD accepts no encoding, so its size is the object's own", async () => {

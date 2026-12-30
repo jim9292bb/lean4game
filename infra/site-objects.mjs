@@ -13,7 +13,7 @@
  *
  * The snapshots. Beside a <name>.snapz (gzip, what the index names and the
  * digest covers) the site may hold the same region as the object graph it is, under a
- * quarter of the size, in parts: <name>.<digest>.g1-NNN.snapz, made by
+ * quarter of the size, in parts: <name>.<digest>.g2-NNN.snapz, made by
  * wasm/region-codec. Part 000 is what the others share, every other part a segment of
  * the region that decodes by itself. The index entry's `graphParts` lists their sizes.
  * To the Worker and every cache they are files like the .snapz; the page decodes them
@@ -49,7 +49,7 @@ export function runtimePartObject(pathname) {
 
 /** The version of the parts' format (FORMAT in wasm/region-codec/region-codec.c). It is in
  * their names: a part is cached for a year under the one it has. */
-export const GRAPH_FORMAT = 1;
+export const GRAPH_FORMAT = 2;
 
 /** Part `i` of the graph copy of the snapshot at a .snapz URL. The names end in .snapz
  * because that is what a service worker leaves to the network, also the ones already
