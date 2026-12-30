@@ -344,6 +344,7 @@
         "proof": "unfold is_linear_map_v\nrfl",
         "teaches": "unfold (taught TutorialWorld 5) on the game's own definition is_linear_map_v, then rfl; the level's solution verbatim"
       },
+      "trim": true,
       "expectedRaw": {
         "runtime": "wasm64-24f92aa50d027c97+slim",
         "bytes": 1228786461

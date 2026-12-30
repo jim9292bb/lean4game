@@ -7,8 +7,9 @@ Copies the named snapshots' .snapz files (default: every entry in the staging
 index) into client/public/snapshots, replaces their entries in the public
 index.json (entries for other names are kept), and removes the superseded
 .snapz files. The client resolves snapshots by name → digest-named URL, so a
-rebuild/restage of client/dist is needed afterwards. A staged entry starts without
-a graph copy: run scripts/compress-artifacts.mjs next.
+rebuild/restage of client/dist is needed afterwards. A staged entry is the bake
+as it is, without a graph copy: run scripts/trim-snapshots.mjs (for the games whose
+catalog row says so) and scripts/compress-artifacts.mjs next.
 
 The index.json it writes is the one the deploy serves (scripts/deploy-app.sh
 ships it; wasm/DEPLOY.md). A bake also writes index.<buildId>.json beside its

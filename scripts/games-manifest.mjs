@@ -67,6 +67,7 @@ function check() {
       if (typeof g.source.url !== "string" || typeof g.source.rev !== "string") errors.push(`${where} source needs url and rev`);
       if (g.source.patch && !fs.existsSync(path.join(root, g.source.patch))) errors.push(`${where} patch '${g.source.patch}' does not exist`);
     }
+    if (g.trim !== undefined && typeof g.trim !== "boolean") errors.push(`${where} trim must be true/false (scripts/trim-snapshots.mjs)`);
     if (g.expectedRaw && (typeof g.expectedRaw.runtime !== "string" || !Number.isInteger(g.expectedRaw.bytes)))
       errors.push(`${where} expectedRaw must be null or {runtime: string, bytes: integer}`);
     const gj = gameJson(g);

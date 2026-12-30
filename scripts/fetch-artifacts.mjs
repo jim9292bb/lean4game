@@ -5,14 +5,17 @@
 // what each file must be (a chunk: bytes and sha256, as served; a .snapz: transfer
 // and digest, which covers the served gzip bytes). A file takes its name from
 // <name>.partial only when it matches; one already there and matching is skipped.
+// A trimmed snapshot (its entry has `baked`) that the origin does not hold is made here:
+// the bake's own .snapz is fetched to wasm/out/baked, for scripts/trim-snapshots.mjs.
 // Two at a time, three tries each. No snapshot starts until every chunk is verified.
 //
 // It works for a checkout of what is live: the live Worker maps /runtime/* into
 // its own release, so a chunk of another runtime answers 404.
 //
-// Usage: node scripts/fetch-artifacts.mjs [--origin <url>] [--out <dir>] [--only <snapshot name>...]
+// Usage: node scripts/fetch-artifacts.mjs [--origin <url>] [--out <dir>] [--baked <dir>] [--only <snapshot name>...]
 //   --origin  where to fetch from (default the live site)
 //   --out     where to write (default <repo>/client/public)
+//   --baked   where the bakes' own .snapz go (default <repo>/wasm/out/baked)
 //   --only    only these snapshots, by their name in snapshots/index.json (the runtime always)
 // Exit 0 every file verified, 1 a file failed, 2 a bad argument or tracked files it
 // will not use: a url that is not a plain file under its directory, or empty lists.
@@ -29,13 +32,15 @@ const TRIES = 3;
 const die = (message, code) => { console.error(`fetch-artifacts: ${message}`); process.exit(code); };
 
 let origin = "https://lean4game.fawadworkaddress.workers.dev", out = PUB, only = null;
+let bakedDir = fileURLToPath(new URL("../wasm/out/baked", import.meta.url));
 const args = process.argv.slice(2);
 const isValue = (a) => a !== undefined && !a.startsWith("--");
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--origin" && URL.canParse(args[i + 1])) origin = args[++i];
   else if (args[i] === "--out" && isValue(args[i + 1])) out = path.resolve(args[++i]);
+  else if (args[i] === "--baked" && isValue(args[i + 1])) bakedDir = path.resolve(args[++i]);
   else if (args[i] === "--only" && isValue(args[i + 1])) { only ??= []; while (isValue(args[i + 1])) only.push(args[++i]); }
-  else die("usage: node scripts/fetch-artifacts.mjs [--origin <url>] [--out <dir>] [--only <snapshot name>...]", 2);
+  else die("usage: node scripts/fetch-artifacts.mjs [--origin <url>] [--out <dir>] [--baked <dir>] [--only <snapshot name>...]", 2);
 }
 
 const [runtime, index] = ["runtime/runtime-manifest.json", "snapshots/index.json"].map((rel) => JSON.parse(fs.readFileSync(path.join(PUB, rel), "utf8")));
@@ -52,7 +57,13 @@ const entry = (dir, url, bytes, sha256) => {
   return { url, bytes, sha256, isChunk: dir !== "snapshots", name, dest: path.join(out, dir, name) };
 };
 const chunks = Object.values(runtime.files ?? {}).flatMap((f) => f.chunks ?? []).map((c) => entry("runtime/chunks", c.url, c.bytes, c.sha256));
-const snapshots = (index.snapshots ?? []).filter((s) => !only || only.includes(s.name)).map((s) => entry("snapshots", s.url, s.transfer, s.digest.replace(/^sha256:/, "")));
+const snapz = (s) => entry("snapshots", s.url, s.transfer, s.digest.replace(/^sha256:/, ""));
+const snapshots = (index.snapshots ?? []).filter((s) => !only || only.includes(s.name)).map((s) => {
+  const e = snapz(s);
+  if (!s.baked) return e;
+  const baked = snapz(s.baked);
+  return { ...e, game: s.name, baked: { ...baked, dest: path.join(bakedDir, baked.name) } };
+});
 if (!chunks.length) die("the runtime manifest lists no chunks: nothing fetched", 2);
 if (!snapshots.length) die("the snapshot index lists no snapshots: nothing fetched", 2);
 const total = chunks.length + snapshots.length;
@@ -83,20 +94,22 @@ async function download(e) {
   fs.renameSync(`${e.dest}.partial`, e.dest);
 }
 
-const failed = [];
+const failed = [], toTrim = [];
 let skipped = 0;
 async function worker(queue) {
   for (let e = queue.shift(); e; e = queue.shift()) {
     fs.mkdirSync(path.dirname(e.dest), { recursive: true });
-    if (!(await mismatch(e.dest, e))) { skipped++; continue; }
+    if (!(await mismatch(e.dest, e))) { skipped++; if (e.trims) toTrim.push(e.trims); continue; }
     fs.rmSync(e.dest, { force: true }); // a bad file never stays under its name
     for (let attempt = 1; ; attempt++) {
       try {
         await download(e);
         console.log(`${e.name}: ${(e.bytes / 1e6).toFixed(1)} MB verified`);
+        if (e.trims) toTrim.push(e.trims);
         break;
       } catch (err) {
         fs.rmSync(`${e.dest}.partial`, { force: true });
+        if (err.final && e.baked) { queue.unshift({ ...e.baked, trims: e.game }); break; } // made here from the bake's own
         const last = err.final || attempt === TRIES;
         const why = [err.message, err.cause?.message || err.cause?.code].filter(Boolean).join(": "); // fetch's own says only "fetch failed"
         console.error(`${e.name}: ${why}${last ? "" : `; try ${attempt + 1} of ${TRIES}`}`);
@@ -109,4 +122,5 @@ async function worker(queue) {
 await Promise.all([worker(chunks), worker(chunks)]);
 if (!failed.length) await Promise.all([worker(snapshots), worker(snapshots)]); // no game runs without the runtime
 if (failed.length) die(`FAILED: ${failed.join(", ")}; a rerun redoes only what is missing`, 1);
+if (toTrim.length) console.log(`fetch-artifacts: ${origin} has no trimmed copy of ${toTrim.join(", ")}: node scripts/trim-snapshots.mjs --only ${toTrim.join(" ")} makes it from what was fetched`);
 console.log(`fetch-artifacts: ${total} files verified (${total - skipped} fetched, ${skipped} already there) in ${out}: runtime ${runtime.buildId}, snapshots ${(only ?? names).join(", ")}`);
