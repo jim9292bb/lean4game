@@ -32,7 +32,7 @@ library's rules (a re-cut `-r<N>` id is accepted).
 | App shell (`client/dist` minus artifact dirs) and the site's two indexes (`/snapshots/index.json`, `/profiles/index.json`) | Workers static assets, `wasm/out/deploy` | ~127 MB, ~2,200 files, largest 22.9 MiB (cap 25 MiB) |
 | Lean runtime chunks, Lean core pack (`/runtime/*`, `/profiles/*`) | R2 bucket `qed64-artifacts`, prefix `lean4-wasm64/<release id>/`: the lean4 fork's toolchain release, shared with the QED64 editor and the widgets showcase, uploaded once by the release owner | runtime 110 MB, core pack 120 MB (Lean 4.36) |
 | Compressed copies of the two downloads ("Compressed copies" below) | the gzip runtime manifest in the deploy; its parts and the snapshots' graph parts in R2, prefix `lean4game/snapshots/` | runtime 10 MB (brotli; 17 MB more in gzip); `lag` 58 MB for its 270 MB |
-| Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.3 GB on the wire at Lean 4.36, `lag` trimmed ("Trimmed snapshots" below; each game is downloaded only when first played) |
+| Game snapshots (`/snapshots/*.snapz`, digest-named) | R2 bucket `qed64-artifacts`, prefix `lean4game/` | ten slim game snapshots ~2.3 GB on the wire at Lean 4.36, `lag` trimmed and pruned ("Trimmed snapshots" below; each game is downloaded only when first played) |
 
 Two owners, two prefixes (the release's hosting rules,
 `wasm64-build/js/formats/HOSTING.md` in the lean4 fork). The release id and
@@ -105,13 +105,13 @@ with are the same, checked by the same digests and sizes. Every copy is optional
   stored after that, for the next visit. The same worker loads the runtime, before the
   region. Both start with the page (`client/src/entry.ts`), behind the page's own files.
   A reload before the region is stored (some seconds after the goal shows) decodes it
-  again, from the HTTP cache. For `lag` the goal shows after 13 s at 50 Mbit/s and 8 s at
-  100, on four server cores; it was 17 s and 11 s when the checker waited for the store,
-  the runtime was gzip and both began with the boot.
-- **What it costs.** Decoding takes about 10 s of one 2.1 GHz server core for `lag`, 2.5 s on
-  four, and the memory of the region and an eighth more. On a first visit the browser's
-  peak is about 3.5 GB, for some seconds, and it frees the decoder's gigabyte some 15 s
-  after that. A device that reports less than 8 GB (`navigator.deviceMemory`) stores the
+  again, from the HTTP cache. For `lag` before it was pruned (below) the goal showed after
+  13 s at 50 Mbit/s and 8 s at 100, on four server cores; it was 17 s and 11 s when the
+  checker waited for the store, the runtime was gzip and both began with the boot.
+- **What it costs.** For a region of 900 MB (`lag` before it was pruned) decoding takes about
+  10 s of one 2.1 GHz server core, 2.5 s on four, and the memory of the region and an eighth
+  more. On a first visit the browser's peak is then about 3.5 GB, for some seconds, and it
+  frees the decoder's gigabyte some 15 s after that. A device that reports less than 8 GB (`navigator.deviceMemory`) stores the
   region first and then loads it, which peaks at 2.2 GB.
 - **Why parts.** They decode side by side, and a cut costs only the parts under way, 2 to
   6 MB each: a reload finds the others in the HTTP cache.
@@ -142,25 +142,28 @@ safe. In short:
 | The compiler's intermediate code that is only there to inline | 8,008 lists |
 | Source positions of declarations | 5,360 lists |
 
-| `lag` | As baked | Trimmed |
-|---|---|---|
-| Region (unpacked, in browser storage and in memory) | 1,229 MB | 899 MB |
-| `.snapz` | 357 MB | 270 MB |
-| Graph parts (what a first visit downloads; 58 MB with the strings apart) | 85 MB | 61 MB |
-| First visit until the goal shows, 50 Mbit/s | 20.9 s | 17.4 s |
-| The same at 100 Mbit/s | 13.5 s | 11.4 s |
-
-(Means of two visits each, 40 ms round trip, a four-core server's Chromium. A return visit takes
-the same as before.)
-
 Every definition, theorem, instance, `simp` lemma, tactic, notation and docstring stays, so
-`exact?` and the like find what they found.
+`exact?` and the like find what they found. That is where it ends for a game without a file
+in `wasm/trim`; for `lag` more goes (next section), and the snapshot served is the last
+column's:
 
-- **What was compared.** The reference solutions of the game's 44 levels all prove with the
-  same messages. In the page, the hover cards of five levels' goals read the same. `node scripts/compare-snapshots.mjs lag` checks 125 tactic cases, right
-  and wrong ones, on both snapshots. One message differs: with a `sorry` written inside
-  `run_tac` code, "cannot evaluate code because …" names another declaration, for Lean no
-  longer inlines there.
+| `lag` | As baked | Trimmed | and pruned |
+|---|---|---|---|
+| Region (unpacked, in browser storage and in memory) | 1,229 MB | 899 MB | 538 MB |
+| Declarations | 393,333 | 393,333 | 175,573 |
+| `.snapz` | 357 MB | 270 MB | 146 MB |
+| Graph parts and strings (what a first visit downloads) | 85 MB | 58 MB | 32 MB |
+| First visit until the goal shows, 50 Mbit/s | | 13.1 s | 9.0 s |
+| The same at 100 Mbit/s | | 8.1 s | 6.5 s |
+
+(Medians of three and five visits each, in turns, 40 ms round trip, a four-core server's Chromium. The 85 MB
+are from before the strings were a file of their own.)
+
+- **What was compared**, trimmed only: the reference solutions of the game's 44 levels all
+  proved with the same messages, the hover cards of five levels' goals read the same in the
+  page, and of 125 tactic cases one message differed: with a `sorry` written inside `run_tac`
+  code, "cannot evaluate code because …" names another declaration, for Lean no longer
+  inlines there.
 - **What it cannot do.** `set_option interpreter.prefer_native false`, which asks for the
   bodies that are gone, aborts the checker when the code after it runs; as baked it works. No
   game sets or teaches it, and the game's rules refuse `set_option`. A player who has
@@ -175,10 +178,61 @@ Every definition, theorem, instance, `simp` lemma, tactic, notation and docstrin
 - **After a rebake or a new runtime** nothing is assumed: the entry starts as baked, the
   script trims it anew, and a region of a shape the rules do not know, or a runtime whose
   table of native functions is not found, fails there, and the game can be served as baked.
-  Run the comparison and, with its documents, the all-level sweep (`wasm/PORTING.md` §7)
-  before it ships. After a change of the rules: the script with `--renew`, then the same.
+  Run the comparison (`node scripts/compare-snapshots.mjs <snapshot>`: tactic cases, right and
+  wrong ones, on both snapshots) and, with its documents, the all-level sweep
+  (`wasm/PORTING.md` §7) before it ships. After a change of the rules: the script with
+  `--renew`, then the same.
 - **Another game** needs only `"trim": true` in its row, the script, and that comparison. The
   others are served as baked: none was compared.
+
+### Pruned snapshots
+
+Mathlib is one library, and importing linear algebra brings topology, category theory,
+number theory, and of Lean's own the time and date library, bit vectors, HTTP. A player of
+the Linear Algebra Game meets none of it. For a game with a file in `wasm/trim` (now
+`wasm/trim/lag.json`) `scripts/trim-snapshots.mjs` therefore goes on after the trimming:
+`scripts/prune-region.mjs` keeps what a goal of the game can come to speak of, and what
+that needs. It decides declaration by declaration and lemma by lemma, not by file, starting
+from the game's levels, its source, the files that are its subject and the tactics, and
+following what they name. The script's header has the rules; the file in `wasm/trim` says
+what this game is about.
+
+The measure is that **what has to do with the game answers as before, and the rest may
+not**. What stays of `lag`, by where it comes from:
+
+| | Declarations that stay |
+|---|---|
+| `Mathlib/LinearAlgebra` | all 11,451 |
+| Mathlib | 109,791 of 228,236 |
+| of it `Topology`, `RingTheory`, `CategoryTheory` | 6%, 7%, 2% |
+| `Init`, `Lean`, `Std` | 55%, 41%, 8% |
+| GameServer, Aesop, the game | all |
+
+- **It cannot make a wrong proof pass.** What stays is Mathlib's own, unchanged; what Lean
+  proves with it, it proves with everything. The other way is possible: a name that is
+  unknown, a tactic that does not find its lemma.
+- **What was compared**, with the snapshot as baked: `node scripts/compare-snapshots.mjs lag
+  --levels <levels.json>`. Of 4,290 inputs (the reference proofs of the 44 levels,
+  183 cases, right and wrong ones, and 50 tactics each on every level's goal and half way
+  through its proof) none passes as baked and fails now. The messages are the same but for
+  30: when `grind` fails, 28 of its reports lack a lemma about intervals in the list of what
+  it tried, and an error in Mathlib's own index that `rw?` shows as baked is gone. The 34
+  cases aside (`run_tac` code, `native_decide`, `continuity`, `fun_prop`, `plausible`) are not
+  held to that, and most differ.
+- **What is known to differ.** Of 594 names sampled from the subject's files and those next to it,
+  17 are gone, such as `Set.preimage_rangeSplitting`, `List.alternatingProd_cons` and
+  `IsUnital.toCommSemiring`: Lean says "Unknown constant". `run_tac` code that uses other parts of
+  Lean, `native_decide`, `continuity`, `fun_prop` and `plausible` can fail where they worked;
+  the game teaches none of them. `exact?`, `apply?` and `rw?` look through what is there.
+- **A player who needs a name that is gone** is the sign to add it, or its module, to the
+  rules file: `names`, or `subject`. Then `--renew`, the comparison and
+  `scripts/compress-artifacts.mjs`.
+- **After a change of the game's source**: `node scripts/trim-snapshots.mjs --only lag --renew
+  --names <the game's Lean source>` writes `names` anew: the declarations that its proofs,
+  statements and hints name, which the region itself does not hold. When a rebake has fewer
+  than nine in ten of the listed ones, the script stops and says so.
+- **Another game** needs a file of its own; `wasm/trim/lag.json` is the example. Without one it
+  is only trimmed.
 
 A visitor who has a game's earlier region downloads the new one once, and the old one is
 removed from browser storage at that boot.

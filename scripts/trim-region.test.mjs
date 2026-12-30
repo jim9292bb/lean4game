@@ -14,41 +14,18 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { sha256 } from "./artifact-files.mjs";
 import { decodeRegion, encodeRegion } from "./region-codec.mjs";
-import { ctor, name, region, sampleRegion } from "./sample-region.mjs";
+import { aligned, array, ctor, n, name, read, region, runtimeTable, sampleRegion, str } from "./sample-region.mjs";
 import { NotTrimmable, mangle, nativeNames, trimRegion } from "./trim-region.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./trim-snapshots.mjs", import.meta.url));
 
 // ------------------------------------------------------------- a small runtime --
 
-/** The bytes of the runtime's table of native functions (gen-exports.py's front coding). */
-function table(names) {
-  const out = [];
-  let before = "";
-  [...names].sort((a, b) => (a < b ? -1 : 1)).forEach((n, i) => {
-    let shared = 0;
-    while (i % 16 && shared < Math.min(before.length, n.length, 255) && before[shared] === n[shared]) shared++;
-    out.push(...(i % 16 ? [Buffer.from([shared])] : []), Buffer.from(`${n.slice(i % 16 ? shared : 0)}\0`));
-    before = n;
-  });
-  return Buffer.concat([Buffer.from("\0asm, code, initialize_Init\0 and other strings\0"), ...out, Buffer.from("\0\0after the table\0")]);
-}
 const INITS = ["initialize_Init", ...["BinderNameHint", "Core", "Data", "Prelude"].map((m) => `initialize_Init_${m}`)];
 const NATIVE = ["l_Lean_add", "l_Lean_add___lam__0___boxed", "l_Lean_add___boxed", "l_Lean_used___lam__1", "l_Lean_helped", ...Array.from({ length: 40 }, (_, i) => `l_Lean_fn${i}`)];
 
 // ------------------------------------------------------------- a small region --
 
-const names = new Map(), strings = new Map();
-const str = (s) => { if (!strings.has(s)) strings.set(s, { string: s }); return strings.get(s); };
-/** The one object for a name, given with dots; a component of digits is a number. */
-function n(dotted) {
-  if (!names.has(dotted)) {
-    const at = dotted.lastIndexOf("."), last = dotted.slice(at + 1);
-    names.set(dotted, name(at < 0 ? 0 : n(dotted.slice(0, at)), /^\d+$/.test(last) ? Number(last) : str(last)));
-  }
-  return names.get(dotted);
-}
-const array = (...a) => ({ array: a });
 const calls = (...fns) => ctor(0, [1, 0, ctor(6, [array(...fns.map(n))]), 25 >> 1]); // some code that names functions
 const code = (f, body) => ctor(0, [n(f), array(), 7, body, ctor(0, [0, 1, 2])]);
 const extern = (f) => ctor(1, [n(f), array(), 7, ctor(0, [array()])]);
@@ -88,33 +65,7 @@ function environment({ more = [], twice = false } = {}) {
 }
 
 const native = new Set([...INITS, ...NATIVE]);
-const aligned = (b) => { const a = Buffer.from(new ArrayBuffer(b.length)); b.copy(a); return a; };
 const trim = (raw, fns = native) => trimRegion(aligned(raw), fns);
-/** What a region holds, read back from its bytes: each object as text, from the root. */
-function read(raw) {
-  const base = raw.readBigUInt64LE(0x50), seen = new Map();
-  const at = (p) => Number(p - base), word = (o) => raw.readBigUInt64LE(o);
-  const show = (p) => {
-    if (p & 1n) return Number(p >> 1n);
-    const o = at(p);
-    if (seen.has(o)) return seen.get(o);
-    const tag = raw[o + 7], fields = raw[o + 6], list = (from, k) => Array.from({ length: k }, (_, i) => show(word(o + from + 8 * i)));
-    let v;
-    if (tag === 249) v = raw.toString("utf8", o + 32, o + 31 + Number(word(o + 8)));
-    else if (tag === 246) v = list(24, Number(word(o + 8)));
-    else if (tag === 245) v = { closure: list(24, (raw.readUInt16LE(o + 4) - 24) / 8) };
-    else if (tag === 253) v = { ref: list(8, 1) };
-    else if (tag === 250) v = { digits: raw.toString("hex", at(word(o + 24)), at(word(o + 24)) + 12) };
-    else {
-      const [a, b] = fields === 2 ? list(8, 2) : [];
-      const isName = fields === 2 && raw.readUInt16LE(o + 4) === 32 && (tag === 1 || tag === 2) && (typeof b === "string" || tag === 2);
-      v = isName ? `${a === 0 ? "" : `${a}.`}${b}` : { tag, fields: list(8, fields) };
-    }
-    seen.set(o, v);
-    return v;
-  };
-  return show(word(0x60));
-}
 const parts = (raw) => {
   const [env] = read(raw).fields, [, , map, state, , , , header] = env.fields, files = Object.fromEntries(header.fields[2].map((f) => [f.fields[0], { extra: f.fields[1].fields[3], ...Object.fromEntries(f.fields[1].fields[4].map((e) => e.fields)) }]));
   const links = []; for (let l of map.fields[1]) for (; l !== 0; l = l.fields[2]) links.push([l.fields[0], l.fields[1]]);
@@ -122,8 +73,8 @@ const parts = (raw) => {
 };
 
 test("the native functions come out of the runtime's table, and a file without one is refused", () => {
-  assert.deepEqual(nativeNames(table(native), { atLeast: 1 }), native);
-  assert.throws(() => nativeNames(table(native)), NotTrimmable, "far fewer than Lean has");
+  assert.deepEqual(nativeNames(runtimeTable(native), { atLeast: 1 }), native);
+  assert.throws(() => nativeNames(runtimeTable(native)), NotTrimmable, "far fewer than Lean has");
   assert.throws(() => nativeNames(Buffer.alloc(1000)), NotTrimmable);
 });
 
@@ -193,16 +144,16 @@ test("what these rules do not know is refused", () => {
 
 // ------------------------------------------------------------------ the script --
 
-let tmp, pub, baked;
+let tmp, pub, baked, rules;
 const at = (rel) => path.join(pub, rel), INDEX = "snapshots/index.json";
 const json = (rel) => JSON.parse(fs.readFileSync(at(rel), "utf8"));
 const lag = () => json(INDEX).snapshots.find((s) => s.name === "lag");
-const run = (...args) => spawnSync(process.execPath, [SCRIPT, "--pub", pub, "--baked", baked, ...args], { encoding: "utf8" });
+const run = (...args) => spawnSync(process.execPath, [SCRIPT, "--pub", pub, "--baked", baked, "--rules", rules, ...args], { encoding: "utf8" });
 before(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "l4g-trim-"));
-  pub = path.join(tmp, "public"); baked = path.join(tmp, "baked");
+  pub = path.join(tmp, "public"); baked = path.join(tmp, "baked"); rules = path.join(tmp, "rules");
   for (const d of ["runtime/chunks", "snapshots"]) fs.mkdirSync(at(d), { recursive: true });
-  const wasm = table([...native, ...Array.from({ length: 100_000 }, (_, i) => `l_Std_fn${i}`)]), chunk = `/runtime/chunks/lean.wasm.${sha256(wasm).slice(0, 20)}.part-000`;
+  const wasm = runtimeTable([...native, ...Array.from({ length: 100_000 }, (_, i) => `l_Std_fn${i}`)]), chunk = `/runtime/chunks/lean.wasm.${sha256(wasm).slice(0, 20)}.part-000`;
   fs.writeFileSync(at(chunk), wasm);
   fs.writeFileSync(at("runtime/runtime-manifest.json"), JSON.stringify({ buildId: "wasm64-0123456789abcdef", files: { "lean.wasm": { bytes: wasm.length, sha256: sha256(wasm), chunks: [{ url: chunk, bytes: wasm.length, sha256: sha256(wasm) }] } } }));
   const snap = (name, bytes) => { const gz = zlib.gzipSync(bytes), digest = sha256(gz), url = `/snapshots/${name}.${digest.slice(0, 16)}.snapz`; fs.writeFileSync(at(url), gz); return { name, url, digest: `sha256:${digest}`, bytes: bytes.length, transfer: gz.length, imports: [], runtime: "wasm64-0123456789abcdef", graphParts: [1, 2], graphText: { bytes: 3, br: 1, gz: 2 } }; };

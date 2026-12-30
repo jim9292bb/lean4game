@@ -42,7 +42,7 @@ export function region(root, base = BASE) {
   const header = Buffer.alloc(HEADER), count = Buffer.alloc(4);
   header.write("olean");
   header.writeBigUInt64LE(base, 0x50);
-  header.writeBigUInt64LE(BigInt(at - 0x58), 0x58);
+  header.writeBigUInt64LE(BigInt(at - 0x60), 0x58);
   header.writeBigUInt64LE(base + BigInt(placed.get(root)), 0x60);
   count.writeUInt32LE(closures.length);
   return Buffer.concat([header, ...chunks, count, u64(...closures), Buffer.from("wasm-main")]);
@@ -88,4 +88,57 @@ export function sampleRegion({ size = 3000, seed = 1, lawful = true, base = BASE
     if (i % 100 === 0) rows.push({ closure: [pick(), rnd(9)], fn: 1000 + rnd(5) }, { thunk: pick() }, { bytes: Buffer.from(Array.from({ length: rnd(30) }, () => rnd(256))) }, { digits: Array.from({ length: 2 + rnd(3) }, () => 1 + rnd(1 << 24)) }, { ref: pick() });
   }
   return region(ctor(0, [{ array: rows }, { array: [] }, 5]), base);
+}
+
+// ------------------------------------------------- for the tests of what is taken out --
+
+const names = new Map(), strings = new Map();
+export const str = (s) => { if (!strings.has(s)) strings.set(s, { string: s }); return strings.get(s); };
+/** The one object for a name, given with dots; a component of digits is a number. */
+export function n(dotted) {
+  if (!names.has(dotted)) {
+    const at = dotted.lastIndexOf("."), last = dotted.slice(at + 1);
+    names.set(dotted, name(at < 0 ? 0 : n(dotted.slice(0, at)), /^\d+$/.test(last) ? Number(last) : str(last)));
+  }
+  return names.get(dotted);
+}
+export const array = (...a) => ({ array: a });
+/** The bytes where the words of a region can be read. */
+export const aligned = (b) => { const a = Buffer.from(new ArrayBuffer(b.length)); b.copy(a); return a; };
+/** What a region holds, read back from its bytes: each object as text, from the root. */
+export function read(raw) {
+  const base = raw.readBigUInt64LE(0x50), seen = new Map();
+  const at = (p) => Number(p - base), word = (o) => raw.readBigUInt64LE(o);
+  const show = (p) => {
+    if (p & 1n) return Number(p >> 1n);
+    const o = at(p);
+    if (seen.has(o)) return seen.get(o);
+    const tag = raw[o + 7], fields = raw[o + 6], list = (from, k) => Array.from({ length: k }, (_, i) => show(word(o + from + 8 * i)));
+    let v;
+    if (tag === 249) v = raw.toString("utf8", o + 32, o + 31 + Number(word(o + 8)));
+    else if (tag === 246) v = list(24, Number(word(o + 8)));
+    else if (tag === 245) v = { closure: list(24, (raw.readUInt16LE(o + 4) - 24) / 8) };
+    else if (tag === 253) v = { ref: list(8, 1) };
+    else if (tag === 250) v = { digits: raw.toString("hex", at(word(o + 24)), at(word(o + 24)) + 12) };
+    else {
+      const [a, b] = fields === 2 ? list(8, 2) : [];
+      const isName = fields === 2 && raw.readUInt16LE(o + 4) === 32 && (tag === 1 || tag === 2) && (typeof b === "string" || tag === 2);
+      v = isName ? `${a === 0 ? "" : `${a}.`}${b}` : { tag, fields: list(8, fields) };
+    }
+    seen.set(o, v);
+    return v;
+  };
+  return show(word(0x60));
+}
+/** The bytes of the runtime's table of native functions (gen-exports.py's front coding). */
+export function runtimeTable(names) {
+  const out = [];
+  let before = "";
+  [...names].sort((a, b) => (a < b ? -1 : 1)).forEach((n, i) => {
+    let shared = 0;
+    while (i % 16 && shared < Math.min(before.length, n.length, 255) && before[shared] === n[shared]) shared++;
+    out.push(...(i % 16 ? [Buffer.from([shared])] : []), Buffer.from(`${n.slice(i % 16 ? shared : 0)}\0`));
+    before = n;
+  });
+  return Buffer.concat([Buffer.from("\0asm, code, initialize_Init\0 and other strings\0"), ...out, Buffer.from("\0\0after the table\0")]);
 }
