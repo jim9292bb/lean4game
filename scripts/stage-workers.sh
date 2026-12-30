@@ -13,6 +13,11 @@
 # together, and a bump that adds a worker (qed64 A3c's memory64-probe.js)
 # needs no change here.
 #
+# lean.worker.js is staged with those files in it. It asks for them one after
+# the other, each a round trip to the site (they have stable names, so a browser
+# asks again on every visit) before it asks for the runtime. The other files
+# are staged as they are.
+#
 # Staging makes client/public/workers exactly the closure's set: a worker a
 # bump dropped or renamed is removed, not left to ship and be precached.
 #
@@ -51,7 +56,8 @@
 #   scripts/stage-workers.sh --check   check only (the from-source preflight)
 #   scripts/stage-workers.sh --list    print their served paths (relative to the
 #                                      site root) — deploy-app.sh's completeness check
-# STAGE_WORKERS_RECORD, STAGE_WORKERS_CLOSURE and STAGE_WORKERS_GZIP_MANIFEST
+# STAGE_WORKERS_PUB replaces the directory staged into; STAGE_WORKERS_RECORD,
+# STAGE_WORKERS_CLOSURE and STAGE_WORKERS_GZIP_MANIFEST
 # replace the record, the closure and the gzip manifest in the floor and schema checks: scripts/stage-workers.test.mjs points
 # them at temp copies. Nothing else sets them.
 set -euo pipefail
@@ -126,7 +132,7 @@ FLOOR="$(node --input-type=module -e '
   }
 ' "${STAGE_WORKERS_CLOSURE:-$PKG/embedding/closure.json}" "${STAGE_WORKERS_RECORD:-wasm/lean4-wasm64-release.json}" "${STAGE_WORKERS_GZIP_MANIFEST:-client/public/runtime/runtime-manifest.gzip.json}")" || exit 2
 if [ "${1:-}" = --check ]; then echo "$FLOOR"; exit 0; fi
-PUB=client/public
+PUB="${STAGE_WORKERS_PUB:-client/public}"
 # Generated and gitignored: whatever the closure does not name goes (every
 # serveAs is a plain /workers/*.js, checked above).
 STALE=()
@@ -144,4 +150,21 @@ while IFS=$'\t' read -r path serveAs; do
   mkdir -p "$PUB$(dirname "$serveAs")"
   cp "$PKG/$path" "$PUB$serveAs"
 done <<<"$WORKERS"
+# The siblings in the order lean.worker.js names them, then itself, one strict script
+# like each of them; its own importScripts of what is already here does nothing.
+node -e '
+  const fs = require("fs"), path = require("path"), file = process.argv[1];
+  const text = fs.readFileSync(file, "utf8");
+  const siblings = [...new Set([...text.matchAll(/\bimportScripts\("([^"\/]+\.js)"\)/g)].map((m) => m[1]))];
+  const sources = [...siblings.map((s) => [s, fs.readFileSync(path.join(path.dirname(file), s), "utf8")]), [path.basename(file), text]];
+  for (const [name, source] of sources) if (!/^"use strict";$/m.test(source)) { process.stderr.write(`stage-workers: ${name} is not a strict script: it cannot share one with the others\n`); process.exit(2); }
+  fs.writeFileSync(file, `"use strict";
+/* ${sources.map(([name]) => name).join(", ")} of qed64, as one script (scripts/stage-workers.sh). */
+{
+  const here = ${JSON.stringify(siblings)}, load = self.importScripts.bind(self);
+  self.importScripts = (...urls) => { const others = urls.filter((u) => !here.includes(u)); if (others.length) load(...others); };
+}
+${sources.map(([, source]) => source).join("\n;\n")}`);
+  console.log(`lean.worker.js: with ${siblings.join(", ")} in it`);
+' "$PUB/workers/lean.worker.js"
 echo "staged workers: $(cut -f2 <<<"$WORKERS" | tr '\n' ' ')"

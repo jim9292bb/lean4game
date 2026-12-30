@@ -48,7 +48,8 @@ import { difficultyAtom, progressAtom } from "../store/progress-atoms";
 import { preferencesAtom } from "../store/preferences-atoms";
 import { GameTranslation, type GameLevelData } from "./game-translation";
 import { publishBootStatus, publishCheckerActivity, publishDocumentProcessing, publishLanguageClientRestart, publishNetworkHold } from "../store/boot-atoms";
-import { rememberGamedata } from "./gamedata-cache";
+import { rememberGamedata, requestGamedata } from "./gamedata-cache";
+import { levelIdAtom, worldIdAtom } from "../store/location-atoms";
 import { NETWORK_WAIT_LABEL, STALE_INITIALIZE_LABEL, STARTING_LABEL, deathWords, haltFacts, haltedNote, isNetworkDeath, isRuntimeVerdict, isStalePageDeath, networkInEpisode, readDeath, rebootLabel, rebootNote, staleInitialize, type DeathLike } from "./death-kind";
 import { stageLabel } from "./boot-labels";
 import { headThroughHolds, preflightScripts, snapshotMissing, type Preflight } from "./head-checks";
@@ -213,9 +214,9 @@ async function mirrorPrepare<T>(ui: StatusSink, snapshot: string | null, label: 
  * before the worker controls the page, so nothing else records them. */
 const fetchedDataUrls: string[] = [];
 async function fetchJson(url: string): Promise<any> {
-  const r = await fetch(url);
+  const r = await requestGamedata(url);
   if (!r.ok) throw new Error(`fetch ${url}: ${r.status}`);
-  const json = await r.json();
+  const json = JSON.parse(r.text);
   rememberGamedata(url, json); // the UI's offline fallback for level texts
   if (!fetchedDataUrls.includes(url)) fetchedDataUrls.push(url);
   return json;
@@ -230,16 +231,16 @@ export async function fetchGameData(): Promise<GameDataBundle> {
   const levels = new Map<string, GameLevelData & Record<string, unknown>>();
   // game.json's worldSize is a flat { [worldId]: levelCount } map.
   const worldSize: Record<string, number> = game.worldSize ?? {};
-  await Promise.all(
-    Object.keys(worldSize).flatMap((w) => {
-      const size = worldSize[w] ?? 0;
-      return Array.from({ length: size }, (_, i) => i + 1).map(async (l) => {
-        const data = await fetchJson(`/data/${boundGameId!}/level__${w}__${l}.json`);
-        levels.set(`${w}/${l}`, data);
-        rawFiles.push({ name: `level__${w}__${l}.json`, text: JSON.stringify(data) });
-      });
-    }),
-  );
+  const all = Object.keys(worldSize).flatMap((w) => Array.from({ length: worldSize[w] ?? 0 }, (_, i) => ({ w, l: i + 1 })));
+  // The level on screen first: the page waits for its file too, and a server takes about
+  // a hundred requests at a time.
+  const store = getDefaultStore(), world = store.get(worldIdAtom), level = store.get(levelIdAtom);
+  const shown = ({ w, l }: { w: string; l: number }) => w === world && l === level;
+  await Promise.all([...all.filter(shown), ...all.filter((a) => !shown(a))].map(async ({ w, l }) => {
+    const data = await fetchJson(`/data/${boundGameId!}/level__${w}__${l}.json`);
+    levels.set(`${w}/${l}`, data);
+    rawFiles.push({ name: `level__${w}__${l}.json`, text: JSON.stringify(data) });
+  }));
   return { gameName: game.name, levels, rawFiles };
 }
 
@@ -286,6 +287,12 @@ export function gameLspPort(): MessagePort {
 }
 
 let bundlePromise: Promise<GameDataBundle> | null = null;
+/** Ask for the bundle before the boot needs it. Unlike the boot's own request this one
+ * may fail: it can meet a link the boot then holds for, so ensureBundle asks again. */
+function startBundle(): void {
+  const ahead = (bundlePromise ??= fetchGameData());
+  ahead.catch(() => { if (bundlePromise === ahead) bundlePromise = null; });
+}
 function ensureBundle(): Promise<GameDataBundle> {
   bundlePromise ??= fetchGameData();
   return bundlePromise;
@@ -1052,6 +1059,9 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
   bootPromise ??= (async () => {
    try {
     deployProblem = "";
+    // Read by every boot, and shared: asked for beside the catalog, not after it.
+    void resolveRuntimeManifest().catch(() => {});
+    void fetchSnapshotIndexOnce().catch(() => {});
     // L11: an id this site does not serve (no /api/games row AND game.json
     // refused) boots nothing and publishes no failure — the router shows the
     // not-found page. Unbound again, so a real game entered later binds
@@ -1074,8 +1084,13 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
     assertBootParams();
     const translation = ensureTranslation();
     // Bind the snapshot from the catalog and check its pairing before the
-    // gamedata (80 small files for NNG4) and long before any artifact byte.
+    // gamedata is used and long before any artifact byte.
     ui.busy(CHECKING_ENVIRONMENT);
+    // The small files of the steps below, all asked for now: one after the other they
+    // are four round trips. Each step still waits for its own, in its order, and
+    // one that failed is asked for again there.
+    startBundle();
+    const scriptsAhead = preflightWorkerScripts();
     // Started first so both read ONE /api/games fetch (findApiGame shares an
     // in-flight request; a failed one is not memoised, so a later start
     // would fetch — and maybe stall — a second time).
@@ -1134,7 +1149,8 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
     // without them fails loud here instead of hanging at "starting Lean";
     // a link that cannot reach them holds the boot until it can (D1: the
     // fetch failure of a cut is not "this deployment is missing …").
-    const pf = await preflightWorkerScripts();
+    const ahead = await scriptsAhead;
+    const pf = ahead.ok ? ahead : await preflightWorkerScripts();
     if (!pf.ok) {
       if (pf.kind === "deploy") throw new Error(pf.detail);
       console.warn(`[game-boot] ${pf.detail} before the boot — holding for the connection`);
