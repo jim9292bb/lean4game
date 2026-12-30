@@ -46,6 +46,42 @@
     ],
     "macros": ["CategoryTheory", "Measur", "Std.Time", "Std.Http", "Std.Do"]
   },
+  "tools": {
+    "modules": [
+      "Batteries.Tactic.Alias", "Batteries.Tactic.HelpCmd", "Batteries.Tactic.Lint",
+      "Batteries.Tactic.OpenPrivate", "Batteries.Util.LibraryNote", "Batteries.Util.ProofWanted",
+      "Cli", "GameServer.Commands", "ImportGraph", "Lake", "LeanSearchClient",
+      "Mathlib.CategoryTheory", "Mathlib.Tactic.AdaptationNote", "Mathlib.Tactic.Algebraize",
+      "Mathlib.Tactic.ArithMult", "Mathlib.Tactic.Basify", "Mathlib.Tactic.CategoryTheory",
+      "Mathlib.Tactic.ClickSuggestions", "Mathlib.Tactic.ComputeDegree", "Mathlib.Tactic.Continuity",
+      "Mathlib.Tactic.ContinuousFunctionalCalculus", "Mathlib.Tactic.CrossRefAttribute",
+      "Mathlib.Tactic.DefEqAbuse", "Mathlib.Tactic.DeprecateTo", "Mathlib.Tactic.DeriveCountable",
+      "Mathlib.Tactic.DeriveEncodable", "Mathlib.Tactic.DeriveFintype",
+      "Mathlib.Tactic.DeriveToExpr", "Mathlib.Tactic.DeriveTraversable", "Mathlib.Tactic.ENatToNat",
+      "Mathlib.Tactic.Eqns", "Mathlib.Tactic.Eval", "Mathlib.Tactic.Explode",
+      "Mathlib.Tactic.FastInstance", "Mathlib.Tactic.Find", "Mathlib.Tactic.FindSyntax",
+      "Mathlib.Tactic.Finiteness", "Mathlib.Tactic.FunProp", "Mathlib.Tactic.HigherOrder",
+      "Mathlib.Tactic.Inclusion", "Mathlib.Tactic.IrreducibleDef", "Mathlib.Tactic.Lemma",
+      "Mathlib.Tactic.Linter", "Mathlib.Tactic.Measurability", "Mathlib.Tactic.MinImports",
+      "Mathlib.Tactic.MkIffOfInductiveProp", "Mathlib.Tactic.PNatToNat", "Mathlib.Tactic.Polynomial",
+      "Mathlib.Tactic.ProxyType", "Mathlib.Tactic.ReduceModChar", "Mathlib.Tactic.Sat",
+      "Mathlib.Tactic.Says", "Mathlib.Tactic.ScopedNS", "Mathlib.Tactic.Simps",
+      "Mathlib.Tactic.SudoSetOption", "Mathlib.Tactic.SuppressCompilation", "Mathlib.Tactic.ToExpr",
+      "Mathlib.Tactic.ToFun", "Mathlib.Tactic.Translate", "Mathlib.Tactic.TypeCheck",
+      "Mathlib.Tactic.Variable", "Mathlib.Tactic.Widget", "Mathlib.Util.AddRelatedDecl",
+      "Mathlib.Util.CompileInductive", "Mathlib.Util.CountHeartbeats", "Mathlib.Util.Notation3",
+      "Mathlib.Util.ParseCommand", "Mathlib.Util.PrintSorries", "Mathlib.Util.TransImports",
+      "Mathlib.Util.WhatsNew", "Plausible", "ProofWidgets", "Qq"
+    ],
+    "except": [
+      "Mathlib.Tactic.Linter.UnusedTactic", "Mathlib.Tactic.Linter.HaveILetI",
+      "Mathlib.Tactic.Linter.Style", "Mathlib.Tactic.Linter.SyntaxBased",
+      "Mathlib.Tactic.Linter.InternalConstructor", "Mathlib.Tactic.Linter.OverlappingInstances",
+      "Mathlib.Tactic.Widget.Calc", "Mathlib.Tactic.Widget.SelectPanelUtils",
+      "Mathlib.Tactic.Widget.SelectInsertParamsClass"
+    ],
+    "keep": ["Mathlib_Linter_Style_show", "Mathlib_Linter_HaveILetI", "Linter.HaveILetI", "Linter.Style.show"]
+  },
   "names": [
     "Add", "AddCommGroup", "Algebra", "And", "Cauchy", "Complex", "Complex.abs_re_le_norm",
     "Complex.add_re", "Complex.conj_conj", "Complex.conj_im", "Complex.conj_re", "Complex.ext",

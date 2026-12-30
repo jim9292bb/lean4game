@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // Does Lean answer the same on a trimmed snapshot as on the bake it was made from? Every
 // tactic case of scripts/trim-cases.json (a statement and a proof of it, right or wrong:
-// the tactics the games teach and what players write with them; `aside`, what goes through
-// the compiler and the interpreter, and tactics about other subjects), checked on both with
-// the runtime this tree serves, messages compared. For a game with a file in wasm/trim,
-// the cases aside are shown and do not count: what its players cannot meet may differ.
+// the tactics the games teach and what players write with them; `steps`, whole proofs of the
+// game's first level with steps that do nothing or that Lean has a hint about; `aside`, what
+// goes through the compiler and the interpreter, and tactics about other subjects), checked
+// on both with the runtime this tree serves, messages compared. For a game with a file in
+// wasm/trim, the cases aside are shown and do not count: what its players cannot meet may
+// differ. What only a browser shows (its smaller stack, what the editor and the page ask
+// Lean for) is scripts/e2e/compare-sites.mjs's.
 //
 //   node scripts/compare-snapshots.mjs <snapshot name> [--pub <dir>] [--baked <dir>] [--docs <file.lean>...] [--levels <levels.json>]
 //
@@ -60,7 +63,7 @@ await Promise.all(Object.entries(sides).map(async ([side, [file, entry]]) => {
 }));
 
 // The cases, as proofs of the game's first level: each states its claim, proves it, and goes on.
-const { cases, aside, tries } = JSON.parse(fs.readFileSync(new URL("./trim-cases.json", import.meta.url), "utf8")), PER_DOC = 32;
+const { cases, aside, steps, tries } = JSON.parse(fs.readFileSync(new URL("./trim-cases.json", import.meta.url), "utf8")), PER_DOC = 32;
 const pruned = fs.existsSync(path.join(root, "wasm/trim", `${name}.json`)), isAside = (doc) => pruned && path.dirname(doc) === work && path.basename(doc).startsWith("aside-");
 const asked = execFileSync(process.execPath, [path.join(root, "scripts/games-manifest.mjs"), "--probe", name], { encoding: "utf8" }); // as the browser asks: the options, then Runner "<game>"
 const [, pre, gameName] = /^(.*)Runner "([^"]+)"/m.exec(asked);
@@ -73,7 +76,7 @@ function halfOf(proof) {
   return lines.slice(0, k).join("\n");
 }
 const tried = proofs.flatMap((l) => tries.flatMap((t) => [{ ...l, proof: t }, ...(halfOf(l.proof) ? [{ ...l, proof: `${halfOf(l.proof)}\n${t}` }] : [])]));
-for (const [kind, list, size] of [["cases", cases.map(inCase), PER_DOC], ["aside", aside.map(inCase), PER_DOC], ["proofs", proofs, PER_DOC], ["tries", tried, 1000]]) for (let i = 0; i < list.length; i += size) {
+for (const [kind, list, size] of [["cases", cases.map(inCase), PER_DOC], ["aside", aside.map(inCase), PER_DOC], ["steps", steps.map((proof) => ({ ...game.probe, proof })), 2 * PER_DOC], ["proofs", proofs, PER_DOC], ["tries", tried, 1000]]) for (let i = 0; i < list.length; i += size) {
   const file = at(`${kind}-${i / size + 1}.lean`), { text, map } = buildDocument({ header: "import Game import GameServer.Runner ", pre, gameName, levels: list.slice(i, i + size) });
   fs.writeFileSync(file, text);
   maps.set(file, map);
@@ -105,5 +108,5 @@ for (const doc of docs) {
   show("baked  ", a, b);
   show("trimmed", b, a);
 }
-console.log(`compare-snapshots: ${name}, ${cases.length + aside.length} cases in ${docs.length} documents: ${total} messages on the baked snapshot, ${differ ? `${differ} on either side are not on the other` : "the same on the trimmed one"}${differAside ? `, but for ${differAside} of the cases aside` : ""}; ${lost} of ${inputs} proofs passed as baked and do not now`);
+console.log(`compare-snapshots: ${name}, ${cases.length + steps.length + aside.length} cases in ${docs.length} documents: ${total} messages on the baked snapshot, ${differ ? `${differ} on either side are not on the other` : "the same on the trimmed one"}${differAside ? `, but for ${differAside} of the cases aside` : ""}; ${lost} of ${inputs} proofs passed as baked and do not now`);
 process.exit(differ ? 1 : 0);

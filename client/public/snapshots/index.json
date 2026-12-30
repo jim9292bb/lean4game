@@ -147,10 +147,10 @@
   },
   {
    "name": "lag",
-   "url": "/snapshots/lag.122c74d8963fecc3.snapz",
-   "digest": "sha256:122c74d8963fecc3dab8ee41fa9a60162b47019346269fb9a3bd7d7d0342ff6c",
-   "bytes": 537920085,
-   "transfer": 145719349,
+   "url": "/snapshots/lag.76ab70ccac89e666.snapz",
+   "digest": "sha256:76ab70ccac89e6665bfc02c456d8a4f8de51101c7be6b8546869b2c6749fbfa7",
+   "bytes": 450202685,
+   "transfer": 123609811,
    "imports": [
     "Game",
     "GameServer.Runner"
@@ -160,7 +160,7 @@
     "Game",
     "GameServer.Runner"
    ],
-   "region": "sha256:b82c007c6571d9be5c20d0a43ccf0b310f8ca866cf473cdde0176f5219ce94e2",
+   "region": "sha256:97cfe510261288e41fccda958ccf08bc7015c8e4857aee6a57f31516ad57b591",
    "baked": {
     "url": "/snapshots/lag.523f6c83e9802d87.snapz",
     "digest": "sha256:523f6c83e9802d8743982bc21bbd3055abe3271bb5de83161727f017c19ae40e",
@@ -168,30 +168,28 @@
     "transfer": 357071910
    },
    "graphParts": [
-    9200,
-    1992792,
-    2283095,
-    2390249,
-    2465113,
-    2521113,
-    2194577,
-    2271845,
-    2571265,
-    2438785,
-    1842841,
-    1484769,
-    1912550,
-    1671499,
-    364905,
-    400333,
-    235685,
-    412744,
-    362652
+    8125,
+    1999732,
+    2311695,
+    2416631,
+    2490517,
+    2362816,
+    2713177,
+    2405809,
+    1636477,
+    1085617,
+    2006168,
+    959121,
+    358957,
+    347657,
+    236409,
+    559020,
+    103340
    ],
    "graphText": {
-    "bytes": 11252145,
-    "br": 2494530,
-    "gz": 3273659
+    "bytes": 8257755,
+    "br": 1729470,
+    "gz": 2294486
    }
   }
  ]

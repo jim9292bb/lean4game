@@ -2,8 +2,9 @@
  * `node --test scripts/prune-region.test.mjs`.
  *
  * The region is a small library: a game about spans of vectors, algebra it rests on, some
- * topology it does not, a tactic whose code names a lemma, and the tables Lean keeps of
- * simp lemmas, instances and the rest. */
+ * topology it does not, a tactic whose code names a lemma, a linter and commands no player
+ * uses, the tables Lean keeps of simp lemmas, instances and the rest, and its state with
+ * closures over the code. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -43,6 +44,8 @@ const LIBRARY = {
     declare(INDUCTIVE, "Space", TYPE), declare(DEFINITION, "Compact", given(c("Space"), PROP), v), declare(THEOREM, "sumOf_compact", given(c("Space"), of("Compact", of("sumOf", v))), v),
     declare(THEOREM, "Compact.mem", given(c("Vec"), of("Mem", v, v)), v), declare(DEFINITION, "Compact.named", given(c("Vec"), c("Vec")), v)],
   "Mathlib.Tactic.Spans": [declare(DEFINITION, "Mathlib.Tactic.spans", c("Lean.Syntax"), v), declare(DEFINITION, "Mathlib.Tactic.coherence", c("Lean.Syntax"), v), declare(THEOREM, "Mathlib.Tactic.spans_lemma", given(c("Vec"), of("Mem", v, v)), v)],
+  "Mathlib.Tactic.Bench": ["bench", "benchHeld", "benchWanted", "benchFix", "benchExt"].map((s) => declare(DEFINITION, `Mathlib.Tactic.${s}`, c("Lean.Syntax"), v)),
+  "Batteries.Tactic.Limits": [declare(DEFINITION, "Limits.steps._default", c("Vec"), c("manySteps")), declare(DEFINITION, "manySteps", c("Vec"), v), declare(DEFINITION, "fewSteps", c("Vec"), v)],
   "Lean.Syntax": [declare(INDUCTIVE, "Lean.Syntax", TYPE), declare(DEFINITION, "Lean.idle", c("Lean.Syntax"), v)],
 };
 
@@ -59,6 +62,7 @@ function library({ grind = true } = {}) {
   const files = [], links = [];
   const lemma = (name, about) => ctor(0, [array(), 0, c(name), array(c(about)), 0, 0, 0, 0]), grinds = [lemma("sumOf_twice", "sumOf"), lemma("sumOf_compact", "Compact"), lemma("double_eq", "double")];
   const copies = grinds.map((g) => ctor(0, [...g.slots])), chain = copies.reduceRight((rest, g) => ctor(1, [g, rest]), 0); // the index: copies, in a linked list
+  const fixes = array(n("Mathlib.Tactic.benchFix"));
   const extra = {
     "Mathlib.Algebra.Sum": [
       ["Lean.Meta.simpExtension", array(simp("sumOf_twice", key("sumOf"), anything), simp("double_eq", key("double")), simp("secret_iff", key("Secret")), simp("sumOf_compact", key("sumOf")))],
@@ -69,12 +73,20 @@ function library({ grind = true } = {}) {
       ["Mathlib.Tactic.simpsStructure.translations", array(ctor(0, [n("sumOf"), n("unnamed")]))],
       ...(grind ? [["Lean.Meta.Grind.grindExt", array(...grinds.map((g) => entry(ctor(0, [g]))))]] : []),
     ],
+    "Mathlib.Tactic.Bench": [
+      ["Lean.regularInitAttr", array(...[["bench.linter", 0], ["bench.state", 0], ["benchExt", n("Mathlib.Tactic.benchExt.init")]].map(([s, by]) => ctor(0, [n(`Mathlib.Tactic.${s}`), by])))],
+      ["Lean.Elab.recommendedSpellingExt", fixes], ["Lean.Server.codeActionProviderExt", fixes]], // one list
     "Mathlib.Tactic.Spans": [["Lean.Parser.parserExtension", array(ctor(0, [n("Mathlib.Tactic.spans")]), ctor(0, [n("Mathlib.Tactic.coherence")]))]],
   };
   const code = {
     "Mathlib.Tactic.Spans": array(
       fn("Mathlib.Tactic.spans", let_(1, call("Mathlib.Tactic.spans._closed_1"), let_(2, text("spans_lemma"), let_(3, call("Lean.Name.mkStr3", 4, 1, 2), let_(5, text("Mathlib"), let_(6, text("Tactic"), let_(7, call("Lean.Name.mkStr3", 5, 6, 2), ret(7)))))))),
       fn("Mathlib.Tactic.spans._closed_1", let_(1, text("Tactic"), ret(1))), fn("Mathlib.Tactic.coherence", call("Lean.idle"))),
+    "Mathlib.Tactic.Bench": array(
+      ...["bench", "benchHeld", "benchWanted", "benchFix"].map((s) => fn(`Mathlib.Tactic.${s}`, let_(1, call(`${s}.helper`), ret(1)))), fn("bench.helper", ret(0)), fn("benchHeld.helper", ret(0)),
+      fn("Mathlib.Tactic.bench.linter", let_(1, call("bench.lint"), let_(2, call("Lean.Elab.Command.addLinter", 1), ret(2)))), fn("bench.lint", ret(0)),
+      fn("Mathlib.Tactic.bench.state", let_(1, call("Lean.registerBuiltinAttribute"), let_(2, call("IO.mkRef", 1), ret(2)))), fn("Mathlib.Tactic.benchExt.init", let_(1, call("Lean.registerTraceClass"), ret(1)))),
+    "Mathlib.LinearAlgebra.Span": array(fn("span", ret(0)), fn("Vec.mk", ret(0))), "Batteries.Tactic.Limits": array(fn("manySteps", ret(0)), fn("fewSteps", ret(0))),
     "Mathlib.Topology.Compact": array(fn("Compact.named", let_(1, text("unnamed"), let_(2, call("Lean.Name.mkStr1", 1), ret(2)))), fn("Compact.named._boxed", ret(0))),
   };
   for (const [module, declarations] of Object.entries(LIBRARY)) {
@@ -85,11 +97,13 @@ function library({ grind = true } = {}) {
   }
   const map = (value) => { const b = [0, 0, 0, 0, 0]; links.forEach(([name, info], i) => { b[i % 5] = ctor(1, [name, value(info, i), b[i % 5]]); }); return ctor(0, [links.length, array(...b)]); };
   const header = ctor(0, [0, array(), array(...files), array(), 0, 0, 0, 0], Buffer.from([0, 0, 0, 0, 1]));
-  const state = array(chain, { ref: extra["Mathlib.Algebra.Sum"][0][1] });
+  const over = (s) => ({ closure: [code[/bench/.test(s) ? "Mathlib.Tactic.Bench" : "Mathlib.Tactic.Spans"].array.find((f) => f.slots[0] === n(`Mathlib.Tactic.${s}`)), 0] }), of3 = ["bench", "spans", "benchWanted"];
+  const elaborators = of3.reduceRight((rest, s) => ctor(1, [ctor(0, [ctor(0, [n(s), n(s)]), over(s)]), rest]), 0), attributes = of3.reduceRight((rest, s) => ctor(1, [n(s), over(s), rest]), 0);
+  const state = array(chain, { ref: extra["Mathlib.Algebra.Sum"][0][1] }, elaborators, attributes, array(...of3.map(over)), array(ctor(0, [n("benchHeld"), over("benchHeld")]), ...Array(31).fill(0))); // the last: a node of a persistent map
   return ctor(0, [ctor(0, [ctor(0, [map((info) => info), 0], Buffer.from([1])), 0, map((_, i) => i), state, array(), 0, 0, header], Buffer.from([1]))]);
 }
 
-const RULES = { own: ["Game"], subject: ["Mathlib.LinearAlgebra"], other: { modules: ["Mathlib.Topology"], except: [] }, far: { names: ["Coh"], words: ["coherence"], macros: [] }, names: [] };
+const RULES = { own: ["Game"], subject: ["Mathlib.LinearAlgebra"], other: { modules: ["Mathlib.Topology"], except: [] }, far: { names: ["Coh"], words: ["coherence"], macros: [] }, tools: { modules: ["Mathlib.Tactic.Bench"], except: [], keep: ["benchWanted"] }, names: [] };
 const prune = (rules = {}, options = {}) => { const raw = region(library()); return pruneRegion(aligned(raw), { ...RULES, ...rules }, quotedNames(aligned(raw)), options); };
 /** What a pruned region holds, by table. */
 function parts(raw) {
@@ -102,6 +116,7 @@ function parts(raw) {
   }
   return { modules, tables, state, byName: keys(byName.fields[0]), toModule: keys(toModule), declarations: Object.values(modules).flat() };
 }
+const codeOf = (tables) => tables["Lean.IR.declMapExt"].map((d) => d.fields[0]);
 const proofOf = (e) => { const o = JSON.stringify(e); return ["sumOf_twice", "double_eq", "secret_iff", "sumOf_compact"].find((s) => o.includes(`"${s}"`)); };
 
 // ----------------------------------------------------------------------- tests --
@@ -147,7 +162,39 @@ test("the names that code builds are read, and stay; syntax far from the subject
   const { declarations, tables } = parts(prune().region);
   assert.ok(declarations.includes("Mathlib.Tactic.spans") && declarations.includes("Mathlib.Tactic.spans_lemma"));
   assert.ok(!declarations.includes("Mathlib.Tactic.coherence"));
-  assert.deepEqual(tables["Lean.IR.declMapExt"].map((d) => d.fields[0]), ["Mathlib.Tactic.spans", "Mathlib.Tactic.spans._closed_1"], "with their code");
+  assert.deepEqual(codeOf(tables).filter((f) => /spans|coherence/.test(f)), ["Mathlib.Tactic.spans", "Mathlib.Tactic.spans._closed_1"], "with their code");
+});
+
+test("code stays when something can run it: not because its declaration does", () => {
+  const { tables, declarations } = parts(prune().region), code = codeOf(tables);
+  assert.ok(declarations.includes("span") && !code.includes("span"));
+  assert.ok(code.includes("Vec.mk"), "what Lean made for a type is read when a term is elaborated");
+  assert.ok(code.includes("manySteps") && declarations.includes("fewSteps") && !code.includes("fewSteps"), "a configuration is compiled in a proof, with the values of the fields it leaves out");
+});
+
+test("a tool's code goes, with its closures and the entries that hold them", () => {
+  const { tables, state: [, , elaborators, attributes, some, node] } = parts(prune().region), code = codeOf(tables), kept = [[], []];
+  for (let l = elaborators; l !== 0; l = l.fields[1]) kept[0].push(l.fields[0].fields[0].fields[0]);
+  for (let l = attributes; l !== 0; l = l.fields[2]) kept[1].push(l.fields[0]);
+  assert.deepEqual(kept, [["spans", "benchWanted"], ["spans", "benchWanted"]], "from linked lists and tables of names");
+  assert.equal(some.length, 2, "and from arrays");
+  assert.ok(!code.includes("Mathlib.Tactic.bench") && !code.includes("bench.helper"));
+  assert.ok(code.includes("Mathlib.Tactic.benchWanted"), "but not what `keep` names");
+  assert.equal(node.length, 32);
+  assert.ok(code.includes("Mathlib.Tactic.benchHeld") && code.includes("benchHeld.helper"), "in a search tree the place of an entry says its key: it stays, and can run");
+  assert.ok(codeOf(parts(prune({ tools: undefined }).region).tables).includes("Mathlib.Tactic.bench"), "without `tools` nothing is one");
+});
+
+test("an initializer of a tool goes when all it does is to register something", () => {
+  const { tables } = parts(prune().region), code = codeOf(tables);
+  assert.deepEqual(tables["Lean.regularInitAttr"].map((e) => e.fields[0]), ["Mathlib.Tactic.bench.state", "Mathlib.Tactic.benchExt"]);
+  assert.ok(!code.includes("bench.lint") && code.includes("Mathlib.Tactic.bench.state") && code.includes("Mathlib.Tactic.benchExt.init"));
+});
+
+test("a list that is two tables keeps what either needs, and what the editor asks for has its code", () => {
+  const { tables, declarations } = parts(prune().region);
+  assert.deepEqual([tables["Lean.Server.codeActionProviderExt"], tables["Lean.Elab.recommendedSpellingExt"]], [["Mathlib.Tactic.benchFix"], ["Mathlib.Tactic.benchFix"]]);
+  assert.ok(declarations.includes("Mathlib.Tactic.benchFix") && codeOf(tables).includes("Mathlib.Tactic.benchFix"));
 });
 
 test("each table keeps what is about a declaration that stays, and the maps have the same names", () => {
@@ -155,7 +202,7 @@ test("each table keeps what is about a declaration that stays, and the maps have
   assert.deepEqual(tables["Lean.docStringExt"].map((e) => e.fields[0]), ["double"]);
   assert.deepEqual(tables["Mathlib.Tactic.simpsStructure.translations"], []);
   assert.deepEqual(byName, [...declarations].sort());
-  assert.deepEqual(toModule, byName);
+  assert.deepEqual(toModule, [...new Set([...byName, ...codeOf(tables).filter((f) => Object.values(LIBRARY).flat().some((d) => d.name === f))])].sort(), "the module also of what only has code: the interpreter asks for it");
 });
 
 test("a lemma of grind's goes from the list, from the index's linked list and from its copies", () => {
@@ -184,9 +231,9 @@ test("rules that do not fit the region are refused", () => {
 test("each rules file is for a game that is trimmed, and says what the script reads", () => {
   const { games } = JSON.parse(fs.readFileSync(new URL("../wasm/catalog.json", import.meta.url), "utf8")), dir = new URL("../wasm/trim/", import.meta.url);
   for (const f of fs.readdirSync(dir)) {
-    const rules = JSON.parse(fs.readFileSync(new URL(f, dir), "utf8")), lists = [rules.own, rules.subject, rules.other.modules, rules.other.except, rules.far.names, rules.far.words, rules.far.macros, rules.names];
+    const rules = JSON.parse(fs.readFileSync(new URL(f, dir), "utf8")), lists = [rules.own, rules.subject, rules.other.modules, rules.other.except, rules.far.names, rules.far.words, rules.far.macros, rules.tools.modules, rules.tools.except, rules.tools.keep, rules.names];
     assert.ok(games.some((g) => `${g.snapshot}.json` === f && g.trim), f);
-    assert.deepEqual([Object.keys(rules), Object.keys(rules.other), Object.keys(rules.far)], [["about", "own", "subject", "other", "far", "names"], ["modules", "except"], ["names", "words", "macros"]]);
+    assert.deepEqual([Object.keys(rules), Object.keys(rules.other), Object.keys(rules.far), Object.keys(rules.tools)], [["about", "own", "subject", "other", "far", "tools", "names"], ["modules", "except"], ["names", "words", "macros"], ["modules", "except", "keep"]]);
     for (const l of lists) assert.ok(l.every((s) => typeof s === "string" && s) && new Set(l).size === l.length, f);
   }
 });
@@ -206,7 +253,7 @@ test("scripts/trim-snapshots.mjs prunes a snapshot that has a rules file, and --
     fs.writeFileSync(at("source/Levels/One.lean"), "theorem x : Mem v := by simp [double_eq]\n");
     const made = () => zlib.gunzipSync(fs.readFileSync(at("public", json("public/snapshots/index.json").snapshots[0].url)));
 
-    assert.match(run().stdout, /and what its players cannot meet: \d+ of 30 declarations/);
+    assert.match(run().stdout, /and what its players cannot meet: \d+ of 38 declarations/);
     assert.ok(made().equals(prune().region));
     const text = fs.readFileSync(at("rules/lag.json"), "utf8"), wanted = ["Mem", "Zero", "double_eq"];
     assert.equal(run("--names", at("source")).status, 2, "only with --renew");
