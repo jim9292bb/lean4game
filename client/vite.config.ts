@@ -36,6 +36,23 @@ const crossOriginIsolation = {
   },
 };
 
+// The page's script is src/entry.ts, small so that a game's download begins before the app
+// (src/index.tsx) is here. The app is named in the document all the same: a browser that
+// learned of it from the script would ask for it a round trip later.
+const appAhead = {
+  name: "app-ahead",
+  transformIndexHtml: {
+    order: "post",
+    handler(_html, { bundle }) {
+      if (!bundle) return [];
+      const app = Object.values(bundle).find((c) => c.type === "chunk" && c.moduleIds.some((id) => id.endsWith("/src/index.tsx")));
+      if (!app) throw new Error("app-ahead: no chunk for src/index.tsx");
+      const link = (rel, file) => ({ tag: "link", attrs: { rel, crossorigin: true, href: `/${file}` }, injectTo: "head" });
+      return [link("modulepreload", app.fileName), ...[...app.viteMetadata.importedCss].map((f) => link("stylesheet", f))];
+    },
+  },
+};
+
 // The Lean version the landing page names: from the release record, which a
 // toolchain bump changes.
 const leanRelease = JSON.parse(readFileSync(new URL('../wasm/lean4-wasm64-release.json', import.meta.url), 'utf8'));
@@ -54,6 +71,7 @@ export default defineConfig({
   plugins: [
     ...(wasmMode ? [crossOriginIsolation] : []),
     react(),
+    appAhead,
     svgr({
       svgrOptions: {
         // svgr options

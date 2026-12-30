@@ -5,7 +5,8 @@ memory image Lean's compactor writes: every object of the graph, children before
 parents, with absolute pointers. `region-codec.c` turns it into parts and back, byte for
 byte, and first moves it to the address the checker will load it at (`move_to`), so that
 Lean has no pointer to rewrite. For the Linear Algebra Game: 899 MB raw
-(trimmed first: `scripts/trim-region.mjs`), 270 MB as gzip, 61 MB as parts.
+(trimmed first: `scripts/trim-region.mjs`), 270 MB as gzip, 54 MB as parts and 4 MB of
+strings.
 
 - `client/public/region-codec.wasm` is the module, both directions, built from the one
   source by `build.sh` (clang and wasm-ld with a wasm32 target; 18 was used). It is
@@ -43,6 +44,14 @@ at that point. Then a part per segment, about 40 MB of the region. A segment's t
 empty, so segments decode in any order, each on its own thread. What they leave open, a
 pointer into an earlier segment and the computed fields, `finish` fills in, in order, and
 compares the checksum.
+
+A segment is decoded while its part arrives: what every step needs, the exceptions and the
+raw bits, comes first, and the coder's words follow in the order they are read. The decoder
+waits on a count of the bytes that are there (`await_part`), which whoever downloads keeps.
+
+The strings are not in the parts. All their bytes, in the region's order, are one text, 19 MB
+for the Linear Algebra Game, which brotli packs to 4; `finish` puts them in and counts their
+characters.
 
 ## Limits
 

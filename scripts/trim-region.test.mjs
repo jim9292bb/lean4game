@@ -205,9 +205,9 @@ before(() => {
   const wasm = table([...native, ...Array.from({ length: 100_000 }, (_, i) => `l_Std_fn${i}`)]), chunk = `/runtime/chunks/lean.wasm.${sha256(wasm).slice(0, 20)}.part-000`;
   fs.writeFileSync(at(chunk), wasm);
   fs.writeFileSync(at("runtime/runtime-manifest.json"), JSON.stringify({ buildId: "wasm64-0123456789abcdef", files: { "lean.wasm": { bytes: wasm.length, sha256: sha256(wasm), chunks: [{ url: chunk, bytes: wasm.length, sha256: sha256(wasm) }] } } }));
-  const snap = (name, bytes) => { const gz = zlib.gzipSync(bytes), digest = sha256(gz), url = `/snapshots/${name}.${digest.slice(0, 16)}.snapz`; fs.writeFileSync(at(url), gz); return { name, url, digest: `sha256:${digest}`, bytes: bytes.length, transfer: gz.length, imports: [], runtime: "wasm64-0123456789abcdef", graphParts: [1, 2] }; };
+  const snap = (name, bytes) => { const gz = zlib.gzipSync(bytes), digest = sha256(gz), url = `/snapshots/${name}.${digest.slice(0, 16)}.snapz`; fs.writeFileSync(at(url), gz); return { name, url, digest: `sha256:${digest}`, bytes: bytes.length, transfer: gz.length, imports: [], runtime: "wasm64-0123456789abcdef", graphParts: [1, 2], graphText: { bytes: 3, br: 1, gz: 2 } }; };
   fs.writeFileSync(at(INDEX), JSON.stringify({ schema: "qed64.snapshot-index/v1", snapshots: [snap("nng4", sampleRegion()), snap("lag", region(environment()))] }));
-  fs.writeFileSync(at(lag().url.replace(/snapz$/, "g2-000.snapz")), "a part of the bake's");
+  fs.writeFileSync(at(lag().url.replace(/snapz$/, "g3-000.snapz")), "a part of the bake's");
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -219,7 +219,7 @@ test("the script puts the trimmed .snapz in the bake's place, and says in the in
   assert.deepEqual([e.digest, e.transfer, e.bytes, e.region], [`sha256:${sha256(gz)}`, gz.length, whole.length, `sha256:${sha256(whole)}`]);
   assert.equal(e.url, `/snapshots/lag.${sha256(gz).slice(0, 16)}.snapz`);
   assert.ok(whole.equals(trim(region(environment())).region));
-  assert.equal(e.graphParts, undefined, "the bake's parts are not this region's");
+  assert.deepEqual([e.graphParts, e.graphText], [undefined, undefined], "the bake's parts are not this region's");
   assert.deepEqual(json(INDEX).snapshots.slice(0, 1), others);
   assert.deepEqual(fs.readdirSync(baked), [path.basename(was.url)]);
   assert.deepEqual(fs.readdirSync(at("snapshots")).filter((f) => f.startsWith("lag")), [path.basename(e.url)]);
@@ -227,7 +227,7 @@ test("the script puts the trimmed .snapz in the bake's place, and says in the in
 
 test("a rerun keeps it, a checkout without the file makes the same one, and the parts of the same file stay listed", () => {
   const index = json(INDEX);
-  index.snapshots[1].graphParts = [3, 4];
+  Object.assign(index.snapshots[1], { graphParts: [3, 4], graphText: { bytes: 5, br: 2, gz: 3 } });
   fs.writeFileSync(at(INDEX), `${JSON.stringify(index, null, 1)}\n`);
   const text = fs.readFileSync(at(INDEX), "utf8");
   assert.match(run("--only", "lag").stdout, /^lag: already trimmed/);

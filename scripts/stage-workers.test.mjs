@@ -122,7 +122,7 @@ test("lean.worker.js is staged with its siblings in it: it asks the site for non
   /** The worker as a browser starts it: what it asks for, says and publishes. */
   const start = (dir) => {
     const asked = [], said = [];
-    const self = { postMessage: (m) => said.push(m), addEventListener() {}, setTimeout, clearTimeout, setInterval, clearInterval, console, URL, TextEncoder, TextDecoder, WebAssembly, performance, navigator: { hardwareConcurrency: 4 }, location: new URL("https://site.test/workers/lean.worker.js") };
+    const self = { fetch: async () => {}, postMessage: (m) => said.push(m), addEventListener() {}, setTimeout, clearTimeout, setInterval, clearInterval, console, URL, TextEncoder, TextDecoder, WebAssembly, performance, navigator: { hardwareConcurrency: 4 }, location: new URL("https://site.test/workers/lean.worker.js") };
     self.self = self;
     const context = vm.createContext(self);
     self.importScripts = (...urls) => { for (const u of urls) { asked.push(u); if (fs.existsSync(path.join(dir, u))) vm.runInContext(own(dir, u), context); } };

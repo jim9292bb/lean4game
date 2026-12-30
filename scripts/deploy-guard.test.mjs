@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_INDEX, DEFAULT_ORIGIN, Refusal, USAGE, checkLiveSnapshots, checkPairing, entriesOf, gzipPartsOf, main } from "./deploy-guard.mjs";
-import { DECODED_SLICE, RUNTIME_V2, graphPart } from "../infra/site-objects.mjs";
+import { DECODED_SLICE, RUNTIME_V2, graphPart, graphText } from "../infra/site-objects.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(root, "scripts/deploy-guard.mjs");
@@ -388,7 +388,8 @@ test("main: --index and --origin (or the variable): 0 when live, 1 refused; the 
 const HEX = "0123456789abcdef".repeat(4);
 const runtimeOf = (files, extra = {}) => ({ buildId: ID, files, ...extra });
 const RELEASE_WASM = { bytes: DECODED_SLICE + 5, sha256: HEX, chunks: [] };
-const part = (i, bytes, decodedBytes) => ({ url: `/runtime/chunks/lean.wasm.0123456789abcdef0123.gz.part-00${i}`, bytes, sha256: HEX, decodedBytes });
+const partUrl = (i, kind) => `/runtime/chunks/lean.wasm.0123456789abcdef0123.${kind}.part-00${i}`;
+const part = (i, bytes, decodedBytes) => ({ url: partUrl(i, "gz"), bytes, sha256: HEX, decodedBytes, brotli: { url: partUrl(i, "br"), bytes: bytes - 2, decodedSha256: HEX } });
 const GZIP_WASM = { encoding: "gzip", bytes: DECODED_SLICE + 5, sha256: HEX, chunks: [part(0, 300, DECODED_SLICE), part(1, 7, 5)] };
 const compressed = (gzip) => tree({
   "client/public/runtime/runtime-manifest.json": runtimeOf({ "lean.wasm": RELEASE_WASM }),
@@ -399,21 +400,21 @@ test("compressed copies: a gzip manifest of the release's runtime pairs, and its
   const t = compressed(runtimeOf({ "lean.wasm": GZIP_WASM }, { schema: RUNTIME_V2 }));
   assert.equal(checkPairing(t).ok, true);
   const parts = gzipPartsOf(t.root);
-  assert.deepEqual(parts, [300, 7].map((size, i) => ({ url: `/snapshots/runtime/lean.wasm.0123456789abcdef0123.gz.part-00${i}`, size })));
+  assert.deepEqual(parts, [[0, "gz", 300], [1, "gz", 7], [0, "br", 298], [1, "br", 5]].map(([i, kind, size]) => ({ url: partUrl(i, kind).replace("/runtime/chunks/", "/snapshots/runtime/"), size })));
   assert.deepEqual(gzipPartsOf(tree().root), [], "a tree without one serves the release's");
   answers.set(NNG4, { statuses: [200], length: 1000 });
-  const graph = [80, 700].map((size, i) => ({ url: graphPart(NNG4, i), size }));
+  const graph = [...[80, 700].map((size, i) => ({ url: graphPart(NNG4, i), size })), { url: graphText(NNG4, "br"), size: 30 }, { url: graphText(NNG4, "gz"), size: 40 }];
   for (const p of graph) answers.set(p.url, { statuses: [200], length: p.size });
   for (const p of parts) answers.set(p.url, { statuses: [200], length: p.size });
-  const index = indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), graphParts: [80, 700] }] });
+  const index = indexFile({ schema, snapshots: [{ ...entry("nng4", NNG4, 1000), graphParts: [80, 700], graphText: { bytes: 90, br: 30, gz: 40 } }] });
   const r = await check(index, origin, parts);
   assert.equal(r.ok, true, r.lines.join("\n"));
   assert.deepEqual(seen.map((s) => s.path), [NNG4, ...[...graph, ...parts].map((p) => p.url)]);
-  assert.equal(r.lines.at(-1), `deploy-guard: OK 1 snapshot(s) and 4 compressed part(s) live on ${origin}`);
+  assert.equal(r.lines.at(-1), `deploy-guard: OK 1 snapshot(s) and 8 compressed part(s) live on ${origin}`);
   answers.delete(parts[1].url);
   assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: \/snapshots\/runtime\/lean\.wasm\..*part-001: HTTP 404 .* upload it first/);
   answers.set(graph[1].url, { statuses: [200], length: 701 });
-  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: .*\.g2-001\.snapz: .* answers 701 bytes, the tracked files say 700/);
+  assert.match((await check(index, origin, parts)).lines.at(-1), /REFUSED: .*\.g3-001\.snapz: .* answers 701 bytes, the tracked files say 700/);
 });
 
 test("compressed copies: every HEAD accepts no encoding, so its size is the object's own", async () => {
@@ -434,6 +435,8 @@ test("compressed copies: a gzip manifest that is not of the release's runtime re
     [wasm({ chunks: [part(0, 300, DECODED_SLICE)] }), /decode to 16777216 bytes, the file is 16777221/],
     [wasm({ chunks: [part(0, 300, 5), part(1, 7, DECODED_SLICE)] }), /part 0 of its lean\.wasm decodes to 5 bytes/],
     [wasm({ chunks: [{ ...part(0, 300, DECODED_SLICE), url: "/runtime/chunks/lean.wasm.0123456789abcdef0123.part-000" }, part(1, 7, 5)] }), /part 0 of its lean\.wasm names .* not a \.gz\.part-NNN/],
+    [wasm({ chunks: [{ ...part(0, 300, DECODED_SLICE), url: partUrl(0, "br") }, part(1, 7, 5)] }), /part 0 of its lean\.wasm names .* not a \.gz\.part-NNN/],
+    [wasm({ chunks: [{ ...part(0, 300, DECODED_SLICE), brotli: { url: partUrl(0, "gz"), bytes: 5, decodedSha256: HEX } }, part(1, 7, 5)] }), /part 0 of its lean\.wasm has a brotli twin that is not one/],
     ["{ not json", /gzip runtime manifest .* is not JSON/],
   ]) {
     const r = checkPairing(compressed(gzip));

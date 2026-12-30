@@ -48,7 +48,7 @@
  * answers with the site's gzip description of the release's runtime, from the
  * deploy like the indexes, and its parts are the site's own R2 objects. The parts
  * of a snapshot's graph copy are files under /snapshots/ like any other, and need no
- * rule here. The release's plain parts and the .snapz files keep answering as they
+ * rule here; what is stored in brotli says so. The release's plain parts and the .snapz files keep answering as they
  * did, for the tabs and the service workers that know them.
  */
 
@@ -61,7 +61,7 @@ import {
   releaseRoutes as edgeReleaseRoutes,
   resolveRange,
 } from "qed64/edge";
-import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, runtimePartObject } from "./site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, isBrotli, runtimePartObject } from "./site-objects.mjs";
 
 // The library's own Range helpers (verbatim lean4game's before it moved to
 // the library), exported for worker.test.mjs.
@@ -167,18 +167,21 @@ async function serveRuntimeManifest(request, env, ctx, kit) {
   return response.status === 404 ? null : response;
 }
 
-/** An artifact's response as opaque bytes, whatever type its object was uploaded
- * with: Cloudflare compresses a response of a type it knows, or of none. Errors
- * keep theirs. */
-function opaque(response) {
-  const headers = new Headers(response.headers);
-  if (response.status === 200 || response.status === 206) headers.set("Content-Type", "application/octet-stream");
-  return new Response(response.body, { status: response.status, headers });
+/** A compressed copy that is not simply a file under /snapshots/: a runtime part, which
+ * is the site's own object, or a snapshot's strings. Opaque bytes, whatever type the object
+ * was uploaded with: Cloudflare compresses a response of a type it knows, or of none. A
+ * gzip part never has a Content-Encoding: the page's worker verifies it as served, then
+ * inflates it itself. A brotli file has one, for the browser to decode it, and is
+ * compressed already (`encodeBody`). Errors stay as they are. */
+async function serveCompressed(request, env, ctx, kit) {
+  const { pathname } = new URL(request.url), response = await kit.serveArtifact(request, runtimePartObject(pathname) ?? pathname);
+  const headers = new Headers(response.headers), init = { status: response.status, headers };
+  if (response.status !== 200 && response.status !== 206) return new Response(response.body, init);
+  headers.set("Content-Type", "application/octet-stream");
+  if (!isBrotli(pathname)) return new Response(response.body, init);
+  headers.set("Content-Encoding", "br");
+  return new Response(response.body, { ...init, encodeBody: "manual" });
 }
-
-/** A gzip runtime part, from the site's own object. Never a Content-Encoding: the
- * page's worker verifies the part as served, then inflates it itself. */
-const serveRuntimePart = async (request, env, ctx, kit) => opaque(await kit.serveArtifact(request, runtimePartObject(new URL(request.url).pathname)));
 
 /** This site's worker for a release record: what the default export is for
  * wasm/lean4-wasm64-release.json, built the same way for another record
@@ -197,9 +200,9 @@ export function siteWorker(record = release) {
       handle: serveRuntimeManifest,
     }, {
       // rawHeaders: the library's headers are on these already, and rebuilding the response would lose encodeBody
-      match: (url) => runtimePartObject(url.pathname) !== null,
+      match: (url) => runtimePartObject(url.pathname) !== null || isBrotli(url.pathname),
       rawHeaders: true,
-      handle: serveRuntimePart,
+      handle: serveCompressed,
     }],
   });
 }

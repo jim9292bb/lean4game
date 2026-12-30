@@ -150,21 +150,22 @@ while IFS=$'\t' read -r path serveAs; do
   mkdir -p "$PUB$(dirname "$serveAs")"
   cp "$PKG/$path" "$PUB$serveAs"
 done <<<"$WORKERS"
-# The siblings in the order lean.worker.js names them, then itself, one strict script
-# like each of them; its own importScripts of what is already here does nothing.
+# scripts/lean-worker-fetch.js, the siblings in the order lean.worker.js names them, then
+# itself, one strict script like each of them; its own importScripts of what is already
+# here does nothing.
 node -e '
-  const fs = require("fs"), path = require("path"), file = process.argv[1];
+  const fs = require("fs"), path = require("path"), [file, region] = process.argv.slice(1);
   const text = fs.readFileSync(file, "utf8");
   const siblings = [...new Set([...text.matchAll(/\bimportScripts\("([^"\/]+\.js)"\)/g)].map((m) => m[1]))];
-  const sources = [...siblings.map((s) => [s, fs.readFileSync(path.join(path.dirname(file), s), "utf8")]), [path.basename(file), text]];
+  const sources = [[path.basename(region), fs.readFileSync(region, "utf8")], ...siblings.map((s) => [s, fs.readFileSync(path.join(path.dirname(file), s), "utf8")]), [path.basename(file), text]];
   for (const [name, source] of sources) if (!/^"use strict";$/m.test(source)) { process.stderr.write(`stage-workers: ${name} is not a strict script: it cannot share one with the others\n`); process.exit(2); }
   fs.writeFileSync(file, `"use strict";
-/* ${sources.map(([name]) => name).join(", ")} of qed64, as one script (scripts/stage-workers.sh). */
+/* ${sources.slice(1).map(([name]) => name).join(", ")} of qed64, as one script after ${path.basename(region)} (scripts/stage-workers.sh). */
 {
   const here = ${JSON.stringify(siblings)}, load = self.importScripts.bind(self);
   self.importScripts = (...urls) => { const others = urls.filter((u) => !here.includes(u)); if (others.length) load(...others); };
 }
 ${sources.map(([, source]) => source).join("\n;\n")}`);
-  console.log(`lean.worker.js: with ${siblings.join(", ")} in it`);
-' "$PUB/workers/lean.worker.js"
+  console.log(`lean.worker.js: with ${siblings.join(", ")} in it, and ${path.basename(region)}`);
+' "$PUB/workers/lean.worker.js" scripts/lean-worker-fetch.js
 echo "staged workers: $(cut -f2 <<<"$WORKERS" | tr '\n' ' ')"

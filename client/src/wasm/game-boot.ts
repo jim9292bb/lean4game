@@ -40,8 +40,8 @@
  *  3. map the relay's status to the page's atoms (banner, input gating,
  *     readiness, boot failure).
  */
-import { LspRelay, ResidentSession, WORKER_URLS, installArtifacts, isRawCached, type ProgressInfo, type RelayStatus, type ResidentPolicy, type SessionFile } from "qed64/embed";
-import type { Qed64Artifacts, SnapshotEntry, SnapshotIndex, StatusSink } from "qed64/embed";
+import { LspRelay, ResidentSession, WORKER_URLS, installArtifacts, isRawCached, loadSnapshotByName, type ProgressInfo, type RelayStatus, type ResidentPolicy, type SessionFile } from "qed64/embed";
+import type { Qed64Artifacts, Qed64Session, SnapshotEntry, SnapshotIndex, StatusSink } from "qed64/embed";
 import { atom, getDefaultStore } from "jotai";
 import { queryClientAtom } from "jotai-tanstack-query";
 import { difficultyAtom, progressAtom } from "../store/progress-atoms";
@@ -53,12 +53,12 @@ import { levelIdAtom, worldIdAtom } from "../store/location-atoms";
 import { NETWORK_WAIT_LABEL, STALE_INITIALIZE_LABEL, STARTING_LABEL, deathWords, haltFacts, haltedNote, isNetworkDeath, isRuntimeVerdict, isStalePageDeath, networkInEpisode, readDeath, rebootLabel, rebootNote, staleInitialize, type DeathLike } from "./death-kind";
 import { stageLabel } from "./boot-labels";
 import { headThroughHolds, preflightScripts, snapshotMissing, type Preflight } from "./head-checks";
-import { MiB, fallbackSnapshotName, fetchSnapshotIndexOnce, findApiGame, findSnapshotEntry, gameKnownCheck, gameMemoryPolicy, resolveRuntimeBuildId, resolveRuntimeManifest } from "./games-api";
+import { MiB, fallbackSnapshotName, fetchSnapshotIndexOnce, findApiGame, findSnapshotEntry, gameKnownCheck, gameMemoryPolicy, resolveRuntimeBuildId, resolveRuntimeManifest, routedGameId } from "./games-api";
 import { endDownload, heldButNotRevalidated, notifyCacheChanged, inFlightPrepare, inFlightRegions, prepareRunning, preparesDownloading, prepareStatusesAtom, reportDownload, runWhenOnline, sweepStaleSnapshots, warmDataEarly, warmRuntimeCacheOutcome, type PrepareStatus } from "./game-cache";
 import { embeddedImageUrls, fetchGameDataUrls } from "./game-data-urls";
 import { assertBootParams, bootOverrides } from "./boot-params";
 import { transferBytes } from "./sizes";
-import { startParts } from "./snapshot-parts";
+import { openParts, startParts } from "./snapshot-parts";
 import { ensureServiceWorkerRegistration, releaseServiceWorkerRegistration, requestShellFill, whenServiceWorkerReady } from "./sw-client";
 
 export interface GameDataBundle {
@@ -67,24 +67,6 @@ export interface GameDataBundle {
   levels: Map<string, GameLevelData & Record<string, unknown>>;
   /** raw JSON files to place into the worker FS (path under .lake/gamedata) */
   rawFiles: { name: string; text: string }[];
-}
-
-/** The game bound to this page load, parsed from the SPA route
- * (#/g/{owner}/{repo}/...). One wasm session hosts one game environment —
- * every game package is rooted at `Game`, so their snapshots share an env
- * cache key and cannot coexist in a worker. Navigating to a DIFFERENT game
- * reloads the page (see the guard in bootGameRuntime). */
-function currentGameId(): string | null {
-  // Hash form `#/g/{owner}/{game}/…` (what the location atoms write) or the
-  // path form `/{owner}/{game}/…` (the newer URLs the atoms also read).
-  let gameId: string | null = null;
-  const m = /#\/(g\/[^/]+\/[^/]+)/.exec(window.location.hash);
-  if (m) gameId = m[1];
-  else {
-    const seg = window.location.pathname.split("/").filter(Boolean);
-    if (seg.length >= 2) gameId = `g/${seg[0]}/${seg[1]}`;
-  }
-  return gameId;
 }
 
 /** The snapshot a game boots is catalog DATA (wasm/catalog.json → the
@@ -181,6 +163,11 @@ const CHECKING_ENVIRONMENT = "checking this game's environment";
  * `./.lake/gamedata/...` relative to it. */
 const WORKER_GAMEDATA_DIR = "/workspace/.lake/gamedata";
 
+/** The game bound to this page load, parsed from the SPA route
+ * (routedGameId). One wasm session hosts one game environment —
+ * every game package is rooted at `Game`, so their snapshots share an env
+ * cache key and cannot coexist in a worker. Navigating to a DIFFERENT game
+ * reloads the page (see the guard in bootGameRuntime). */
 let boundGameId: string | null = null;
 let sweptOnce = false;
 /** A game switch is waiting for running prepares before it reloads. */
@@ -1006,7 +993,7 @@ export function rearmCheckerIfHalted(): boolean {
 }
 
 export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRuntime> {
-  const here = currentGameId();
+  const here = routedGameId();
   if (switchPending && here && here === boundGameId) {
     // L14: the player went back to the BOUND game while the switch was still
     // waiting for running prepares (minutes, possibly): the switch is
@@ -1118,8 +1105,12 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
     }
     // The region starts now, from the site's graph parts, not when a session exists to
     // ask for it: what comes between is a second or two of small files. A Prepare
-    // of this page that already fetches it is waited for below.
-    if (!inFlightPrepare(snapshot)) startParts(entry);
+    // of this page that already fetches it is waited for below. The first session takes
+    // the region as it is decoded; where it cannot, the region comes through the store.
+    // A page opened at a game has begun this already (early-start.ts).
+    let handed = inFlightPrepare(snapshot) ? null : await openParts(entry, await resolveRuntimeManifest());
+    if (handed) void handed.stored.then((ok) => { if (ok) notifyCacheChanged(true); });
+    else if (!inFlightPrepare(snapshot)) startParts(entry);
     const bundle = await ensureBundle();
     // A boot the link held (a first play offline): the page's own reads of
     // game.json, the level's file and the inventory failed meanwhile, their
@@ -1198,9 +1189,24 @@ export function bootGameRuntime(ui: StatusSink = consoleSink): Promise<GameRunti
     // through `lastText`, a member the v1 contract does not name (QD-API-3).
     // startParts again, for every session the relay makes: it joins the download
     // begun above, or starts one when that failed or the region has gone since; the
-    // session's snapshot load joins it in turn.
+    // session's snapshot load joins it in turn. A session that is handed the region
+    // loads it in `beforeArm`, so its policy names none; without it, as any other does.
     const relay = new LspRelay(
-      (opts) => { startParts(entry); return new ResidentSession({ artifacts, ui, policy, headerText: "", files }, opts ?? {}); },
+      (opts) => {
+        const parts = handed;
+        handed = null;
+        if (!parts) { startParts(entry); return new ResidentSession({ artifacts, ui, policy, headerText: "", files }, opts ?? {}); }
+        return new ResidentSession({
+          artifacts: { ...artifacts, runtime: parts.runtime }, ui: parts.sink(ui), headerText: "", files,
+          policy: { ...policy, snapshotsFor: () => [], initialBytesFor: (header) => policy.initialBytesFor!(header, [snapshot]) },
+          beforeArm: async (session) => {
+            if (await parts.load(session, ui)) return;
+            const qs: Qed64Session = { session, loadedSnapshots: new Set() };
+            startParts(entry);
+            if (!(await loadSnapshotByName(artifacts, qs, snapshot, ui))) throw Object.assign(new Error(`snapshot '${snapshot}' failed to load`), { cause: qs.lastFailure });
+          },
+        }, opts ?? {});
+      },
       { status: (st) => publishRelayStatus(st, ui) },
       networkAwareSettle, // L4: 1.5 s, then held while the network is away
     );

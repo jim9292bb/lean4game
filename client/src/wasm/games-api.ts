@@ -22,6 +22,7 @@ import type { RuntimeManifest } from "qed64/embed";
 import type { GameInfo, GameTileWithName } from "../store/api";
 import { offlineCacheReport, runtimeCachePaths, type OfflineCacheReport } from "./game-data-urls";
 import { assertBootParams, bootOverrides, refuseForeignManifestUrls, refusedSnapshotIndex } from "./boot-params";
+import { brotliRuntime } from "./runtime-brotli";
 import { transferBytes, wholeMB } from "./sizes";
 
 export const MiB = 1048576;
@@ -39,6 +40,16 @@ export interface ApiGame extends GameTileWithName {
 }
 
 export const gameIdOf = (row: Pick<ApiGame, "owner" | "game">): string => `g/${row.owner}/${row.game}`;
+
+/** The game this address is at, or null: the hash form `#/g/{owner}/{game}/…` (what the
+ * location atoms write) or the path form `/{owner}/{game}/…` (the newer URLs the atoms
+ * also read). */
+export function routedGameId({ hash, pathname }: Pick<Location, "hash" | "pathname"> = window.location): string | null {
+  const m = /#\/(g\/[^/]+\/[^/]+)/.exec(hash);
+  if (m) return m[1];
+  const seg = pathname.split("/").filter(Boolean);
+  return seg.length >= 2 ? `g/${seg[0]}/${seg[1]}` : null;
+}
 
 /** The snapshot name a game id falls back to when the catalog does not name
  * one (an un-catalogued dev game, or /api/games unreachable): the lowercased
@@ -125,13 +136,16 @@ let manifestPromise: Promise<RuntimeManifest> | null = null;
  * throws — no fetch, no fallback to the served runtime), and a manifest
  * naming a chunk on another origin is refused whole before the Lean worker
  * or the service worker sees a single url of it (qed64's resolver does not
- * look at the chunks). */
+ * look at the chunks). By its brotli parts where it lists them
+ * (runtime-brotli.ts). */
 export function resolveRuntimeManifest(): Promise<RuntimeManifest> {
   manifestPromise ??= (async () => {
     const manifest = await resolveManifestFor(bootOverrides());
     if (typeof manifest.buildId !== "string" || !manifest.buildId) throw new Error("runtime manifest: no buildId");
     refuseForeignManifestUrls(manifest);
-    return manifest;
+    const brotli = brotliRuntime(manifest);
+    refuseForeignManifestUrls(brotli);
+    return brotli;
   })();
   manifestPromise.catch(() => { manifestPromise = null; });
   return manifestPromise;

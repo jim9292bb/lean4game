@@ -52,8 +52,8 @@ async function parallel(module, space, count, threads, job, onDone) {
 const module_ = () => new WebAssembly.Module(readFileSync(WASM));
 const threadCount = (n) => n ?? Math.min(8, availableParallelism());
 
-/** A region's graph parts: the head part, then one part per about `slice` bytes. Throws
- * RegionRefused for a region the codec does not take. `fill(view)` writes the region's
+/** A region's graph copy: `parts`, the head part and then one part per about `slice` bytes,
+ * and `text`, the bytes of all its strings. Throws RegionRefused for a region the codec does not take. `fill(view)` writes the region's
  * `bytes` bytes. With a `base` (a BigInt) the parts hold the region moved to that address,
  * where Lean uses it as it is. */
 export async function encodeRegion(bytes, fill, { slice, threads, base } = {}) {
@@ -66,29 +66,34 @@ export async function encodeRegion(bytes, fill, { slice, threads, base } = {}) {
   const parts = new Array(count + 1);
   const headAt = space.take(4 << 20);
   parts[0] = Buffer.from(space.bytes(headAt, x.write_head(head, region, headAt)));
+  const letters = Array.from({ length: count }, (_, i) => x.text_bytes(head, i)).reduce((a, b) => a + b, 0), textAt = space.take(letters);
+  const text = Buffer.from(space.bytes(textAt, x.write_text(head, region, textAt)));
   const slots = Array.from({ length: Math.min(n, count) }, () => ({ work: space.take(x.work_bytes(head) + room), stack: space.take(PAGE) + PAGE, out: space.take(slice * 2 + (32 << 20)) }));
   await parallel(module, space, count, n, { kind: "encode", head, region, room: slice * 2 + (32 << 20), work: slots, stacks: slots.map((s) => s.stack) }, ({ i, data }) => {
     if (!data) throw new RegionRefused(`segment ${i} does not get smaller`);
     parts[i + 1] = Buffer.from(data);
   });
-  return parts;
+  return { parts, text };
 }
 
-/** The region the parts decode to, as a view on shared memory, and `moveTo(base)`, which
+/** The region they decode to, as a view on shared memory, and `moveTo(base)`, which
  * gives it another base in place. Throws when they do not decode to what was encoded. */
-export async function decodeRegion(parts, { threads } = {}) {
+export async function decodeRegion({ parts, text }, { threads } = {}) {
   const module = module_(), space = new Space(module), x = space.exports, n = threadCount(threads);
   const head = space.take(HEAD_ROOM), at = parts.map((p) => { const a = space.take(p.length + 8); space.bytes(a, p.length).set(p); return a; });
   const bytes = x.read_head(head, HEAD_ROOM, at[0], parts[0].length) >>> 0;
   if (!bytes) throw new Error("the head part is not one this codec reads");
   const count = x.segments(head);
   if (parts.length !== count + 1) throw new Error(`${parts.length - 1} parts for ${count} segments`);
+  const texts = Array.from({ length: count }, (_, i) => x.text_bytes(head, i)), textAt = space.take(text.length);
+  if (texts.reduce((a, b) => a + b, 0) !== text.length) throw new Error(`${text.length} bytes of strings, not what the head part says`);
+  space.bytes(textAt, text.length).set(text);
   const region = space.take(bytes), addr = space.take(4 * x.objects(head) + 8);
   x.write_header(head, region, at[0]);
   const extra = Math.max(...parts.slice(1).map((p, i) => x.exception_bytes(at[i + 1], p.length)));
   const slots = Array.from({ length: Math.min(n, count) }, () => ({ work: space.take(x.work_bytes(head) + extra), stack: space.take(PAGE) + PAGE }));
-  await parallel(module, space, count, n, { kind: "decode", head, region, addr, at, lengths: parts.map((p) => p.length), work: slots, stacks: slots.map((s) => s.stack) }, () => {});
-  for (let i = 0; i < count; i++) if (!x.finish(head, region, addr, i)) throw new Error(`segment ${i} decodes to other bytes`);
+  await parallel(module, space, count, n, { kind: "decode", extra, head, region, addr, at, lengths: parts.map((p) => p.length), work: slots, stacks: slots.map((s) => s.stack) }, () => {});
+  for (let i = 0, t = textAt; i < count; t += texts[i++]) if (!x.finish(head, region, addr, i, t)) throw new Error(`segment ${i} decodes to other bytes`);
   if (!x.finish_tail(head, region)) throw new Error("the region's tail decodes to other bytes");
   return { region: space.bytes(region, bytes), moveTo(base) { const refused = x.move_to(region, bytes, base); if (refused) throw new RegionRefused(REASONS[refused]); } };
 }
@@ -97,7 +102,7 @@ if (!isMainThread && workerData?.job) {
   const { module, memory, next, count, job } = workerData, x = instantiate(module, memory, job.stack);
   for (let i = Atomics.add(next, 0, 1); i < count; i = Atomics.add(next, 0, 1)) {
     if (job.kind === "decode") {
-      x.decode_begin(job.head, job.work.work, i, job.at[i + 1], job.lengths[i + 1]);
+      x.decode_begin(job.head, job.work.work, i, job.at[i + 1], job.lengths[i + 1], 0, job.extra);
       while (x.decode_step(job.head, job.work.work, job.region, job.addr, i, 1 << 16));
       continue;
     }

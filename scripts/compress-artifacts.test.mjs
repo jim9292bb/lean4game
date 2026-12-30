@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { DECODED_SLICE, graphPart, graphPartsOf, gzipManifestFault } from "../infra/site-objects.mjs";
+import { DECODED_SLICE, graphFilesOf, graphPart, graphText, gzipManifestFault, runtimePartsOf } from "../infra/site-objects.mjs";
 import { decodeRegion } from "./region-codec.mjs";
 import { sampleRegion } from "./sample-region.mjs";
 
@@ -74,7 +74,12 @@ test("the runtime and every snapshot present are compressed, each output decodes
       assert.equal(b.length, c.bytes);
       assert.equal(sha256(b), c.sha256);
       assert.ok(c.url.includes(`.${c.sha256.slice(0, 20)}.gz.part-`), "named by its bytes as served");
-      return zlib.gunzipSync(b);
+      const plain = zlib.gunzipSync(b), br = fs.readFileSync(at(c.brotli.url));
+      assert.equal(br.length, c.brotli.bytes);
+      assert.ok(c.brotli.url.includes(`.${sha256(br).slice(0, 20)}.br.part-`), "so is its brotli twin");
+      assert.ok(zlib.brotliDecompressSync(br).equals(plain), "which holds the same slice");
+      assert.equal(c.brotli.decodedSha256, sha256(plain));
+      return plain;
     });
     assert.ok(Buffer.concat(parts).equals(whole), name);
   }
@@ -82,12 +87,15 @@ test("the runtime and every snapshot present are compressed, each output decodes
 
   const index = json("snapshots/index.json");
   for (const [i, e] of index.snapshots.entries()) {
-    const { graphParts, ...rest } = e;
-    assert.deepEqual(rest, indexBefore.snapshots[i], "only graphParts is added");
-    if (e.name === "absent" || e.name === "odd") { assert.equal(graphParts, undefined); continue; }
-    const parts = graphPartsOf(e).map(({ url, bytes }) => { const b = fs.readFileSync(at(url)); assert.equal(b.length, bytes); return b; });
+    const { graphParts, graphText: sizes, ...rest } = e;
+    assert.deepEqual(rest, indexBefore.snapshots[i], "only graphParts and graphText are added");
+    if (e.name === "absent" || e.name === "odd") { assert.deepEqual([graphParts, sizes], [undefined, undefined]); continue; }
+    const parts = graphFilesOf(e).map(({ url, bytes }) => { const b = fs.readFileSync(at(url)); assert.equal(b.length, bytes); return b; });
+    const [text, twin] = [zlib.brotliDecompressSync(parts.at(-2)), zlib.gunzipSync(parts.at(-1))];
+    parts.length -= 2;
+    assert.ok(text.equals(twin) && text.length === sizes.bytes, `${e.name}'s strings, twice`);
     // lag names a runtime whose load address is known: its parts are the region at that address
-    assert.ok(Buffer.from((await decodeRegion(parts)).region).equals(e.name === "lag" ? sampleRegion({ base: 56692736n }) : REGIONS[e.name]), e.name);
+    assert.ok(Buffer.from((await decodeRegion({ parts, text })).region).equals(e.name === "lag" ? sampleRegion({ base: 56692736n }) : REGIONS[e.name]), e.name);
   }
   assert.equal(fs.readFileSync(at("snapshots/index.json"), "utf8"), `${JSON.stringify(index, null, 1)}\n`);
 });
@@ -108,19 +116,29 @@ test("a copy that changed, went missing or lost its field is made or recorded ag
   bytes[bytes.length >> 1] ^= 1; // the same size, one bit off
   fs.writeFileSync(part, bytes);
   delete nng4.graphParts; // as a restaged entry
+  delete nng4.graphText;
   fs.writeFileSync(at(graphPart(nng4.url, 2)), "of another slicing");
   fs.writeFileSync(at("snapshots/index.json"), `${JSON.stringify(index, null, 1)}\n`);
   fs.rmSync(at(gzip.files["lean.wasm"].chunks[1].url));
+  fs.rmSync(at(gzip.files["lean.js"].chunks[0].brotli.url));
+  fs.writeFileSync(at(lag.url.replace(/snapz$/, "g2-000.snapz")), "of another format");
   fs.writeFileSync(at("runtime/chunks/lean.wasm.ffffffffffffffffffff.gz.part-000"), "older");
   const r = run();
   assert.equal(r.status, 0, r.stderr);
   for (const name of ["lag", "nng4"]) assert.match(r.stdout, new RegExp(`^${name}: .* -> .*, 2 parts`, "m"));
   assert.deepEqual(contents(listing()), contents(before));
+  // The strings alone: changed, then gone.
+  const text = at(graphText(lag.url, "br"));
+  fs.writeFileSync(text, zlib.brotliCompressSync("other strings"));
+  fs.rmSync(at(graphText(nng4.url, "gz")));
+  const again = run();
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(contents(listing()), contents(before));
 });
 
 test("an input that is not what the tracked files name fails, exit 1, and leaves no copy of it", () => {
   const { snapshots: [lag] } = json("snapshots/index.json"), good = fs.readFileSync(at(lag.url));
-  for (const { url } of graphPartsOf(lag)) fs.rmSync(at(url));
+  for (const { url } of graphFilesOf(lag)) fs.rmSync(at(url));
   fs.writeFileSync(at(lag.url), zlib.gzipSync(REGIONS.lag, { level: 1 }));
   const chunk = json("runtime/runtime-manifest.json").files["lean.js"].chunks[0].url;
   fs.rmSync(at("runtime/runtime-manifest.gzip.json"));
@@ -131,7 +149,7 @@ test("an input that is not what the tracked files name fails, exit 1, and leaves
   assert.match(r.stderr, /^lag: .*\.snapz is not the \.snapz the index names/m);
   assert.match(r.stderr, /FAILED: runtime, lag/);
   assert.ok(!fs.existsSync(at("runtime/runtime-manifest.gzip.json")));
-  assert.ok(!fs.readdirSync(at("snapshots")).some((f) => f.startsWith("lag.") && f.includes(".g2-")));
+  assert.ok(!fs.readdirSync(at("snapshots")).some((f) => f.startsWith("lag.") && /\.g\d+-/.test(f)));
   fs.writeFileSync(at(chunk), JS);
   fs.writeFileSync(at(lag.url), good);
 });

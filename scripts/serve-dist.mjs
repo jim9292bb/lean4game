@@ -2,14 +2,14 @@
 // Transform-free static server for the built game (adapted from qed64's
 // scripts/serve-dist.mjs): bytes served verbatim (no Content-Encoding on the
 // runtime chunks — the worker SHA-verifies them), COOP/COEP on everything
-// (Memory64 + SharedArrayBuffer), SPA fallback to index.html. The gzip runtime
-// (infra/site-objects.mjs) is answered as the live Worker answers it, where
-// client/dist holds it: a clone that has only fetched the artifacts plays from the
-// plain one.
+// (Memory64 + SharedArrayBuffer), SPA fallback to index.html. The site's compressed
+// copies (infra/site-objects.mjs) are answered as the live Worker answers them, the
+// brotli ones as such; the compressed runtime where client/dist holds it: a clone that
+// has only fetched the artifacts plays from the plain one.
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
-import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST } from "../infra/site-objects.mjs";
+import { RUNTIME_GZIP_MANIFEST, RUNTIME_MANIFEST, isBrotli, runtimePartsOf } from "../infra/site-objects.mjs";
 
 const DIST = new URL("../client/dist", import.meta.url).pathname;
 const PORT = Number(process.env.PORT) || 3006;
@@ -29,18 +29,18 @@ const isFile = (url) => stat(join(DIST, url)).then((s) => s.isFile(), () => fals
 async function gzipManifest() {
   if (!await isFile(RUNTIME_GZIP_MANIFEST)) return null;
   const manifest = JSON.parse(await readFile(join(DIST, RUNTIME_GZIP_MANIFEST), "utf8"));
-  const parts = Object.values(manifest.files).flatMap((f) => f.chunks);
-  return (await Promise.all(parts.map((c) => isFile(c.url)))).every(Boolean) ? join(DIST, RUNTIME_GZIP_MANIFEST) : null;
+  return (await Promise.all(runtimePartsOf(manifest).map((part) => isFile(part.url)))).every(Boolean) ? join(DIST, RUNTIME_GZIP_MANIFEST) : null;
 }
 
 createServer(async (req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, "http://x").pathname);
   const safe = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
-  let file = join(DIST, safe === "/" ? "index.html" : safe);
+  let file = join(DIST, safe === "/" ? "index.html" : safe), encoding = isBrotli(safe) ? { "Content-Encoding": "br" } : {};
   try {
     if (!(await stat(file)).isFile()) throw new Error("dir");
   } catch {
     file = join(DIST, "index.html"); // SPA fallback
+    encoding = {};
   }
   if (safe === RUNTIME_MANIFEST) file = await gzipManifest() ?? file;
   try {
@@ -48,6 +48,7 @@ createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
       "Content-Length": body.byteLength,
+      ...encoding,
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "require-corp",
       "Cross-Origin-Resource-Policy": "cross-origin",
