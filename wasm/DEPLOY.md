@@ -238,12 +238,11 @@ lemmas, for widgets. Linters whose hints a player can see stay ("Try this: rwa [
   above and yet answered every request for code actions (the editor's light bulb) with
   "internal exception #3": two tables of the same contents are one array, and what only the
   second one needed went with the first.
-- **A browser's stack is near its end** in some proofs, as baked too: `exact?`, then `simp?`,
-  then `rw [h]` in one text, the first after the boot, can stop with "stack is exhausted" and pass
-  the second time. V8's first version of a function takes more stack than the optimized one.
-  With less to search, `exact?` ends sooner, and `rw` runs before that is ready: the smaller
-  the snapshot, the likelier. No reference proof does it, each tried as a new browser's first
-  text.
+- **It brings a proof nearer to the end of the stack**: V8's first version of a function takes
+  more stack than the optimized one, and with less to search, `exact?` ends sooner, so that what
+  comes after it runs before that is ready. `exact?`, then `simp?`, then `rw [h]` as a new
+  browser's first text stopped with "stack is exhausted". It passes since Lean has more:
+  "Lean's stack in a browser", below.
 - **What is known to differ.** Of 594 names sampled from the subject's files and those next to it,
   17 are gone, such as `Set.preimage_rangeSplitting`, `List.alternatingProd_cons` and
   `IsUnital.toCommSemiring`: Lean says "Unknown constant". `run_tac` code that uses other parts of
@@ -261,6 +260,31 @@ lemmas, for widgets. Linters whose hints a player can see stay ("Try this: rwa [
 
 A visitor who has a game's earlier region downloads the new one once, and the old one is
 removed from browser storage at that boot.
+
+### Lean's stack in a browser
+
+WebAssembly runs on the engine's own stack, of which Chrome gives a Worker 500 KiB. Lean asks
+before it recurses and stops with "the WebAssembly runtime's stack is exhausted" when fewer than
+128 KiB are left. `scripts/lean-worker-stack.js`, staged in `lean.worker.js`, starts each
+thread of Lean through `WebAssembly.promising` (JavaScript Promise Integration; Chrome and Edge
+from 137 on), which gives it a second stack of 945 KiB, and answers Lean's question for that
+one. The runtime, its build id and the snapshots are the same files. A browser without it
+works as before.
+
+- **What it gives**: about 750 KiB for a proof in place of 370. It is not without end: `decide` over
+  40 by 40 cases still stops with that error, and some 80 calls in one another, which Lean goes
+  through without asking, still pause the checker.
+- **The second stack cannot be measured**, only estimated: from the number of open calls, at 272 bytes
+  each, and between two counts from what Lean's other stack has grown. These are measurements
+  of one build of Lean in one V8. If they are too low, a proof that is too deep pauses the checker
+  where it would have been an error; too high, and the error comes early.
+- **After a new runtime (every Lean import), or a change of that file**: `node scripts/e2e/stack.mjs
+  --origin <the site, from scripts/serve-dist.mjs>`, about a minute. It measures them again on the
+  first stack, and tries proofs that need the second, that are too deep for it, and that
+  overflow it. `scripts/lean-worker-stack.test.mjs` fails when the runtime's glue starts a thread in
+  another way than that file does.
+- **What it costs**: nothing where Lean stays shallow. A proof that is near the limit throughout, such
+  as `ring` on `(a + b + c + d) ^ 10`, took 8.2 s in place of 6.7.
 
 ### What a clone fetches
 

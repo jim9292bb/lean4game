@@ -38,6 +38,9 @@ the one that deploys.
   lists the cases found. Such an error carries a note saying that the step was
   not checked, so it does not read as a mistake in your proof, and the level is
   not marked completed.
+  The cases were found before Lean had a second stack in Chrome and Edge from 137 on, twice as
+  large ([wasm/DEPLOY.md](wasm/DEPLOY.md), "Lean's stack in a browser"); they have not all
+  been tried again.
 - Long proofs: GameServer checks a proof of more than 40 top-level tactics in
   blocks of 20, so Logic IffTactic/5's 92-line proof completes, step by step and
   when reopened. Typing fast in editor mode above such a long completed proof can

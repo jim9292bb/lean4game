@@ -122,7 +122,7 @@ test("lean.worker.js is staged with its siblings in it: it asks the site for non
   /** The worker as a browser starts it: what it asks for, says and publishes. */
   const start = (dir) => {
     const asked = [], said = [];
-    const self = { fetch: async () => {}, postMessage: (m) => said.push(m), addEventListener() {}, setTimeout, clearTimeout, setInterval, clearInterval, console, URL, TextEncoder, TextDecoder, WebAssembly, performance, navigator: { hardwareConcurrency: 4 }, location: new URL("https://site.test/workers/lean.worker.js") };
+    const self = { fetch: async () => {}, postMessage: (m) => said.push(m), addEventListener() {}, setTimeout, clearTimeout, setInterval, clearInterval, console, URL, atob, TextEncoder, TextDecoder, WebAssembly, performance, navigator: { hardwareConcurrency: 4 }, location: new URL("https://site.test/workers/lean.worker.js") };
     self.self = self;
     const context = vm.createContext(self);
     self.importScripts = (...urls) => { for (const u of urls) { asked.push(u); if (fs.existsSync(path.join(dir, u))) vm.runInContext(own(dir, u), context); } };
@@ -137,4 +137,13 @@ test("lean.worker.js is staged with its siblings in it: it asks the site for non
   assert.match(before.said, /"type":"boot"/);
   vm.runInContext('importScripts("lsp-front-door.js", "blob:https://site.test/glue"); importScripts("/other.js")', now.context);
   assert.deepEqual(now.asked, ["blob:https://site.test/glue", "/other.js"]);
+
+  // A thread's script is qed64's, and after it what scripts/lean-worker-stack.js adds in a browser that has a second stack.
+  const thread = ({ context }, WebAssembly) => { context.WebAssembly = WebAssembly; return vm.runInContext('pthreadPrelude("id", "blob:https://site.test/glue")', context); };
+  let calls = 0;
+  const second = { Module: class {}, Instance: class { exports = { f() { calls = 1000; }, n: () => calls, z() {} }; }, promising: () => async () => { calls = 2000; } };
+  const theirs = thread(before, {}), ours = thread(now, second);
+  assert.match(theirs, /importScripts/);
+  assert.equal(thread(now, {}), theirs);
+  assert.ok(ours.startsWith(theirs) && ours.slice(theirs.length).startsWith("(function onSecondStack("), ours.slice(theirs.length, theirs.length + 80));
 });

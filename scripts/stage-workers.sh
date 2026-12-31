@@ -15,8 +15,9 @@
 #
 # lean.worker.js is staged with those files in it. It asks for them one after
 # the other, each a round trip to the site (they have stable names, so a browser
-# asks again on every visit) before it asks for the runtime. The other files
-# are staged as they are.
+# asks again on every visit) before it asks for the runtime. Two of this site's
+# are in it too: lean-worker-fetch.js and lean-worker-stack.js say why. The
+# other files are staged as they are.
 #
 # Staging makes client/public/workers exactly the closure's set: a worker a
 # bump dropped or renamed is removed, not left to ship and be precached.
@@ -151,21 +152,22 @@ while IFS=$'\t' read -r path serveAs; do
   cp "$PKG/$path" "$PUB$serveAs"
 done <<<"$WORKERS"
 # scripts/lean-worker-fetch.js, the siblings in the order lean.worker.js names them, then
-# itself, one strict script like each of them; its own importScripts of what is already
-# here does nothing.
+# itself, and scripts/lean-worker-stack.js, which replaces one of its functions: one strict
+# script like each of them; its own importScripts of what is already here does nothing.
 node -e '
-  const fs = require("fs"), path = require("path"), [file, region] = process.argv.slice(1);
+  const fs = require("fs"), path = require("path"), [file, first, last] = process.argv.slice(1);
   const text = fs.readFileSync(file, "utf8");
   const siblings = [...new Set([...text.matchAll(/\bimportScripts\("([^"\/]+\.js)"\)/g)].map((m) => m[1]))];
-  const sources = [[path.basename(region), fs.readFileSync(region, "utf8")], ...siblings.map((s) => [s, fs.readFileSync(path.join(path.dirname(file), s), "utf8")]), [path.basename(file), text]];
+  const own = (f) => [path.basename(f), fs.readFileSync(f, "utf8")];
+  const sources = [own(first), ...siblings.map((s) => [s, fs.readFileSync(path.join(path.dirname(file), s), "utf8")]), [path.basename(file), text], own(last)];
   for (const [name, source] of sources) if (!/^"use strict";$/m.test(source)) { process.stderr.write(`stage-workers: ${name} is not a strict script: it cannot share one with the others\n`); process.exit(2); }
   fs.writeFileSync(file, `"use strict";
-/* ${sources.slice(1).map(([name]) => name).join(", ")} of qed64, as one script after ${path.basename(region)} (scripts/stage-workers.sh). */
+/* ${sources.slice(1, -1).map(([name]) => name).join(", ")} of qed64, as one script between ${path.basename(first)} and ${path.basename(last)} (scripts/stage-workers.sh). */
 {
   const here = ${JSON.stringify(siblings)}, load = self.importScripts.bind(self);
   self.importScripts = (...urls) => { const others = urls.filter((u) => !here.includes(u)); if (others.length) load(...others); };
 }
 ${sources.map(([, source]) => source).join("\n;\n")}`);
-  console.log(`lean.worker.js: with ${siblings.join(", ")} in it, and ${path.basename(region)}`);
-' "$PUB/workers/lean.worker.js" scripts/lean-worker-fetch.js
+  console.log(`lean.worker.js: with ${siblings.join(", ")} in it, ${path.basename(first)} and ${path.basename(last)}`);
+' "$PUB/workers/lean.worker.js" scripts/lean-worker-fetch.js scripts/lean-worker-stack.js
 echo "staged workers: $(cut -f2 <<<"$WORKERS" | tr '\n' ' ')"

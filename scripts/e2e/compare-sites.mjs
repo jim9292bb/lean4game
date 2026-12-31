@@ -27,10 +27,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { chromium } from "playwright";
-import { execFileSync } from "node:child_process";
+import { ANSWER_MS, gameOf, goalShown, openLevel } from "./lean-page.mjs";
 
-const PARTS = ["editor", "typed", "cold"], BOOT_MS = 120_000, ANSWER_MS = 60_000;
+const PARTS = ["editor", "typed", "cold"];
 const usage = (why) => { if (why) console.error(`compare-sites: ${why}`); console.error("usage: compare-sites.mjs --origin <url> --against <url> --levels <levels.json> --out <dir> [--game lag] [--only editor|typed|cold]... [--jobs 2]"); process.exit(2); };
 let opt;
 try {
@@ -41,63 +40,18 @@ if (opt.only.some((p) => !PARTS.includes(p))) usage(`--only ${opt.only}`);
 const JOBS = Number(opt.jobs);
 if (!Number.isInteger(JOBS) || JOBS < 1) usage(`--jobs ${opt.jobs}`);
 const root = new URL("../../", import.meta.url), readJson = (rel) => JSON.parse(fs.readFileSync(new URL(rel, root), "utf8"));
-const game = readJson("wasm/catalog.json").games.find((g) => g.snapshot === opt.game);
+const game = gameOf(opt.game);
 if (!game) usage(`no catalog game ${opt.game}`);
 const sites = { a: opt.against.replace(/\/+$/, ""), b: opt.origin.replace(/\/+$/, "") }, out = path.resolve(opt.out);
 fs.mkdirSync(out, { recursive: true });
 const keyOf = (l) => `${l.world}/${l.level}`, levels = [...new Map(JSON.parse(fs.readFileSync(opt.levels, "utf8")).filter((l) => l.proof?.trim()).map((l) => [keyOf(l), l])).values()];
-const pathOf = ({ world, level }) => `#/g/${game.owner}/${game.game}/world/${world}/level/${level}`;
-// The page's own document: the options, then Runner "<game>"; every tactic allowed.
-const [, head, gameName] = /^(.*)Runner "([^"]+)"/m.exec(execFileSync(process.execPath, [new URL("scripts/games-manifest.mjs", root).pathname, "--probe", opt.game], { encoding: "utf8" }));
-const documentOf = ({ world, level, proof }) => `import Game import GameServer.Runner \n${head}Runner ${JSON.stringify(gameName)} ${JSON.stringify(world)} ${level} (difficulty := 0) (inventory := []) := by\n${proof}`;
+const visit = (site, level, use) => openLevel(`${sites[site]}/${game.pathOf(level)}`, out, use);
 
 // ------------------------------------------------------------ inside the page --
 
-/** Reads along on the page's connection to Lean, and gives the page `compareSites`: Lean's
- * messages about a text, and its answer to a request. */
-function listen() {
-  const answers = new Map(), post = Worker.prototype.postMessage;
-  let worker, protocol, asText, opened = "", version = 0, diagnostics = [], n = 0;
-  const heard = (x) => {
-    if (typeof x === "string") { if (!x.includes("jsonrpc")) return; try { x = JSON.parse(x); } catch { return; } }
-    if (!x || typeof x !== "object") return;
-    if (!x.jsonrpc) { heard(x.msg); (x.messages ?? []).forEach(heard); return; }
-    if (x.id !== undefined && !x.method && String(x.id).startsWith("compare")) answers.set(x.id, x.error ? { error: x.error } : { result: x.result });
-    if (x.method === "textDocument/publishDiagnostics") diagnostics = x.params.diagnostics;
-  };
-  Worker.prototype.postMessage = function (m, ...rest) {
-    if (m?.type === "lsp") {
-      if (this !== worker) this.addEventListener("message", (e) => heard(e.data));
-      worker = this; protocol = m.protocol; asText = typeof m.msg === "string";
-      const text = asText ? m.msg : JSON.stringify(m.msg);
-      if (/didOpen|didChange/.test(text)) version = Math.max(version, Number(/"version":(\d+)/.exec(text)?.[1] ?? 0));
-      if (/didOpen/.test(text)) opened = /"uri":"([^"]+)"/.exec(text)[1];
-    }
-    return post.call(this, m, ...rest);
-  };
-  const say = (m) => post.call(worker, { protocol, type: "lsp", msg: asText ? JSON.stringify(m) : m });
-  const ask = async (method, params, ms) => {
-    const id = `compare${n++}`, until = performance.now() + ms;
-    say({ jsonrpc: "2.0", id, method, params });
-    while (!answers.has(id) && performance.now() < until) await new Promise((r) => setTimeout(r, 5));
-    const answer = answers.get(id) ?? { error: "no answer" };
-    answers.delete(id);
-    return answer;
-  };
-  globalThis.compareSites = {
-    get uri() { return opened; }, ask,
-    async messages(text, ms) {
-      version += 1000;
-      say({ jsonrpc: "2.0", method: "textDocument/didChange", params: { textDocument: { uri: opened, version }, contentChanges: [{ text }] } });
-      const done = await ask("textDocument/waitForDiagnostics", { uri: opened, version }, ms);
-      return done.error ? [["", 1, `no end: ${JSON.stringify(done.error)}`]] : diagnostics.map((d) => [`${d.range.start.line}:${d.range.start.character}`, d.severity, d.message]);
-    },
-  };
-}
-
 /** All that an editor asks about a document, by request and place. */
 async function askEverywhere([text, ms]) {
-  const L = globalThis.compareSites, textDocument = { uri: L.uri }, got = { messages: await L.messages(text, ms) }, lines = text.split("\n");
+  const L = globalThis.leanPage, textDocument = { uri: L.uri }, got = { messages: await L.messages(text, ms) }, lines = text.split("\n");
   const put = async (key, method, params) => (got[key] = await L.ask(method, { textDocument, ...params }, ms));
   for (const what of ["semanticTokens/full", "documentSymbol", "foldingRange"]) await put(what, `textDocument/${what}`);
   await put("inlayHint", "textDocument/inlayHint", { range: { start: { line: 0, character: 0 }, end: { line: lines.length - 1, character: lines.at(-1).length } } });
@@ -117,24 +71,6 @@ async function askEverywhere([text, ms]) {
 }
 
 // ---------------------------------------------------------------- the browser --
-
-const interfaceText = () => [...document.querySelectorAll(".typewriter-interface")].map((e) => e.innerText).join("\n");
-const goalShown = (page, timeout) => page.waitForFunction(`/Active Goal|Objects:|Assumptions:|Crashed/i.test((${interfaceText})())`, null, { timeout, polling: 50 });
-
-/** A new browser on a level of the site, its goal shown. */
-async function visit(site, level, use) {
-  const profile = fs.mkdtempSync(path.join(out, "profile-"));
-  let context;
-  try {
-    context = await chromium.launchPersistentContext(profile, { viewport: { width: 1400, height: 1000 }, executablePath: process.env.CHROMIUM });
-    const page = context.pages()[0], errors = new Set();
-    page.on("pageerror", (e) => errors.add(e.message.split("\n")[0]));
-    await context.addInitScript(listen);
-    await page.goto(`${sites[site]}/${pathOf(level)}`);
-    await goalShown(page, BOOT_MS);
-    return await use(page, errors);
-  } finally { await context?.close(); fs.rmSync(profile, { recursive: true, force: true }); }
-}
 
 /** The steps of a proof that are one line each, up to the first that is not. */
 function stepsOf(proof) {
@@ -158,8 +94,8 @@ const worlds = [...new Map(levels.map((l) => [l.world, l])).values()];
 const jobs = {
   editor: (site) => [() => visit(site, game.probe, async (page) => {
     const got = {};
-    await page.evaluate(([text, ms]) => globalThis.compareSites.messages(text, ms), [documentOf(game.probe), ANSWER_MS]);
-    for (const [name, l] of [...worlds.map((l) => [keyOf(l), l]), ["editor", { ...game.probe, proof: readJson("scripts/trim-cases.json").editor }]]) for (const [k, v] of Object.entries(await page.evaluate(askEverywhere, [documentOf(l), ANSWER_MS]))) got[`${name} ${k}`] = v;
+    await page.evaluate(([text, ms]) => globalThis.leanPage.messages(text, ms), [game.documentOf(game.probe), ANSWER_MS]);
+    for (const [name, l] of [...worlds.map((l) => [keyOf(l), l]), ["editor", { ...game.probe, proof: readJson("scripts/trim-cases.json").editor }]]) for (const [k, v] of Object.entries(await page.evaluate(askEverywhere, [game.documentOf(l), ANSWER_MS]))) got[`${name} ${k}`] = v;
     return got;
   })],
   typed: (site) => Array.from({ length: Math.min(3, levels.length) }, (_, k) => () => { // a third of the levels in one browser
@@ -167,7 +103,7 @@ const jobs = {
     return visit(site, mine[0], async (page, errors) => {
       const got = {};
       for (const l of mine) {
-        await page.evaluate((h) => { location.hash = h; }, pathOf(l));
+        await page.evaluate((h) => { location.hash = h; }, game.pathOf(l));
         await goalShown(page, 30_000).catch(() => {});
         got[`${keyOf(l)} 0`] = await settled(page, 700, 10_000);
         for (const [i, step] of stepsOf(l.proof).entries()) {
@@ -183,7 +119,7 @@ const jobs = {
       return got;
     });
   }),
-  cold: (site) => levels.map((l) => () => visit(site, game.probe, async (page) => ({ [keyOf(l)]: await page.evaluate(([text, ms]) => globalThis.compareSites.messages(text, ms), [documentOf(l), ANSWER_MS]) }))),
+  cold: (site) => levels.map((l) => () => visit(site, game.probe, async (page) => ({ [keyOf(l)]: await page.evaluate(([text, ms]) => globalThis.leanPage.messages(text, ms), [game.documentOf(l), ANSWER_MS]) }))),
 };
 
 // -------------------------------------------------------------- the comparison --

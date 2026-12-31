@@ -536,7 +536,10 @@ only in editor mode; the typewriter shows the Next button instead).
    "Logic IffTactic/5's stack limit"). At each Lean import, re-run the
    levels near the browser's stack limit in a browser (the sweep cannot see
    them, below): that check, NNG4's deep `decide`, and the levels
-   UX-PARITY lists as stopping at the stack error.
+   UX-PARITY lists as stopping at the stack error. First
+   `node scripts/e2e/stack.mjs --origin http://localhost:3006`: how much of the
+   stack Lean may use is estimated with numbers measured on one build of it
+   (`wasm/DEPLOY.md`, "Lean's stack in a browser").
 5. Review and commit locally (never push): `wasm/catalog.json`,
    `client/public/{api/games,data/<id>,i18n/<id>,snapshots/index.json}`,
    the patch. `scripts/deploy-app.sh` refuses a tree missing any listed game's
