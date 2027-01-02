@@ -553,9 +553,10 @@ export class GameTranslation {
    * (death-kind.ts staleInitialize). */
   onOrphanedRequest: ((method: string, kind: RelayErrorKind) => void) | null = null;
 
-  /** See proofCalls. The pane shows only the reply to its newest request
-   * (goals.tsx proofRequestSeq), so a state is held until the reply to the
-   * newest request arrives, and then every state before that one is released.
+  /** See proofCalls. The pane always shows the reply to its newest request,
+   * and no older one after it (infoview/proof-requests.ts), so a state is held
+   * until the reply to the newest request arrives, and then every state before
+   * that one is released.
    * An error or an empty answer releases nothing. A state from a checker that
    * has died since names that dead session: the new checker does not know it
    * and ignores the release (FileWorker.handleRpcRelease). */
