@@ -10,12 +10,13 @@
 // parameter properties, which stripping alone cannot run. So a module of that
 // package is transpiled with the TypeScript the client already depends on,
 // as Vite's esbuild does for the build (the package's docs/EMBEDDING.md §6:
-// "A Node test runner needs a transpile hook"). Only that package: everything
-// else keeps Node's own handling.
+// "A Node test runner needs a transpile hook"). The same goes for the atoms in
+// client/src/store, which use an enum and import types without saying so.
+// Everything else keeps Node's own handling.
 import { createRequire, registerHooks } from "node:module";
 
-const QED64_TS = /\/node_modules\/qed64\/.*\.ts$/;
-let ts = null; // loaded on first use: a test that never reaches qed64 pays nothing
+const TRANSPILED = /\/(node_modules\/qed64|client\/src\/store)\/.*\.ts$/;
+let ts = null; // loaded on first use: a test that reaches neither pays nothing
 registerHooks({
   resolve(specifier, context, next) {
     try { return next(specifier, context); }
@@ -27,7 +28,7 @@ registerHooks({
     }
   },
   load(url, context, next) {
-    if (!url.startsWith("file:") || !QED64_TS.test(new URL(url).pathname)) return next(url, context);
+    if (!url.startsWith("file:") || !TRANSPILED.test(new URL(url).pathname)) return next(url, context);
     ts ??= createRequire(import.meta.url)("typescript");
     const { source } = next(url, context);
     const { outputText } = ts.transpileModule(String(source), {
