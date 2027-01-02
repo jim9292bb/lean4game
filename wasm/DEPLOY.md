@@ -286,6 +286,31 @@ works as before.
 - **What it costs**: nothing where Lean stays shallow. A proof that is near the limit throughout, such
   as `ring` on `(a + b + c + d) ^ 10`, took 8.2 s in place of 6.7.
 
+### The levels in one file, and the goal before Lean
+
+`npm run build:client` runs `scripts/bundle-levels.mjs`: each game's `game.json` and level files
+in one, `data/<id>/bundle.json`, which the page asks for with its own script (`client/src/wasm/gamedata-cache.ts`).
+For `lag` that is 1 request of 38 KB in place of 44 of 260 KB. Over HTTP/1.1 those held the
+browser's six connections for up to a second while the runtime and the snapshot waited. The files
+themselves stay: the offline cache holds them, and a page without a bundle (the dev server) reads them.
+
+A level in the bundle also has its `firstState` where one is recorded: what Lean says of the
+level before the first step, goals and hints, as text. The typewriter shows it until Lean has
+answered (`firstStateAtom`), and takes a first step: entered before Lean is there, it stays in
+the input and runs when Lean is. Not for a level with a saved proof, nor in editor mode. Lean itself
+reads the level's file as before, without it.
+
+- **What it gives** (`lag`, a first visit, HTTP/2 at 40 ms, four server cores): the goal
+  shows after 0.8 s at 100 Mbit/s, 0.9 at 50 and 1.6 at 20, where it was 4.6, 7.7 and 17.3; the input takes a
+  step after 1.1, 1.6 and 3.6 s. When Lean checks it is as before; over HTTP/1.1 it is
+  0.4 to 1.1 s sooner.
+- **Recording**: `client/public/data/<id>/first-states.json`, so far for `lag` alone. After a change of its
+  levels, and after every Lean import: build, serve it (`scripts/serve-dist.mjs`) and run
+  `node scripts/e2e/record-first-states.mjs <site> lag`, half a minute. With `--check` it compares
+  the file with what Lean says, and exits 1 when a level differs. A record of another level file or Lean
+  release is left out of the bundle, with a warning, and that level waits for Lean as it did;
+  `scripts/bundle-levels.test.mjs` fails until it is recorded again.
+
 ### What a clone fetches
 
 A clone reads this origin too: `scripts/fetch-artifacts.mjs` GETs the runtime
@@ -593,7 +618,8 @@ port itself — survey, source pin and patch, options, probe, languages — is
    row) and the client build. Smoke it locally with
    `node /Users/fawadhaider/code/wasm64-lean-fable/qed64/work/games-smoke.mjs http://localhost:3006`
    (the script lives in the QED64 checkout's `work/`, not in this repo)
-   over `scripts/serve-dist.mjs`, commit locally, do not push.
+   over `scripts/serve-dist.mjs`. Its goals can then be recorded, to show before Lean is there
+   ("The levels in one file, and the goal before Lean"). Commit locally, do not push.
 4. **Upload, before the deploy**: `scripts/upload-artifacts.sh` — the new
    `.snapz`; nothing a visitor reads changes.
 5. **Deploy**: `scripts/deploy-app.sh` (or the push) — refuses a tree that lacks

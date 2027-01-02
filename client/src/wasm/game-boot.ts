@@ -203,7 +203,7 @@ const fetchedDataUrls: string[] = [];
 async function fetchJson(url: string): Promise<any> {
   const r = await requestGamedata(url);
   if (!r.ok) throw new Error(`fetch ${url}: ${r.status}`);
-  const json = JSON.parse(r.text);
+  const json = r.json as any;
   rememberGamedata(url, json); // the UI's offline fallback for level texts
   if (!fetchedDataUrls.includes(url)) fetchedDataUrls.push(url);
   return json;
@@ -224,7 +224,8 @@ export async function fetchGameData(): Promise<GameDataBundle> {
   const store = getDefaultStore(), world = store.get(worldIdAtom), level = store.get(levelIdAtom);
   const shown = ({ w, l }: { w: string; l: number }) => w === world && l === level;
   await Promise.all([...all.filter(shown), ...all.filter((a) => !shown(a))].map(async ({ w, l }) => {
-    const data = await fetchJson(`/data/${boundGameId!}/level__${w}__${l}.json`);
+    // Lean reads the level's file as the game's build wrote it.
+    const { firstState: _, ...data } = await fetchJson(`/data/${boundGameId!}/level__${w}__${l}.json`);
     levels.set(`${w}/${l}`, data);
     rawFiles.push({ name: `level__${w}__${l}.json`, text: JSON.stringify(data) });
   }));

@@ -3,6 +3,7 @@
 */
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
 import { InventoryTab } from './inventory-atoms'
+import type { ProofState } from '../components/infoview/rpc_api'
 
 
 export interface GameTile {
@@ -65,7 +66,10 @@ export interface LevelInfo {
   statementName: null|string,
   displayName: null|string,
   template: null|string,
-  image: null|string
+  image: null|string,
+  /** What Lean says of the level before the first step, recorded when the site was built
+   * (scripts/bundle-levels.mjs): shown until Lean has said it here (firstStateAtom). */
+  firstState?: ProofState
 }
 
 /** Used to display the inventory on the welcome page */

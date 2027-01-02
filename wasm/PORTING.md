@@ -523,7 +523,9 @@ only in editor mode; the typewriter shows the Next button instead).
    is refused by the bake (its provenance stamp; `wasm/KERNEL.md`).
 3. `wasm/build-from-source.sh --lanes bundle` (or by hand:
    `scripts/stage-snapshots.py wasm/out/staging/<build id>/snapshots <snapshot>`,
-   `scripts/stage-game-assets.sh`, `npm --workspace client run build`).
+   `scripts/stage-game-assets.sh`, `npm --workspace client run build`). A game with a
+   `first-states.json` (`lag`) then needs it recorded again, and another build
+   (`wasm/DEPLOY.md`, "The levels in one file, and the goal before Lean").
 4. Local smoke: `node scripts/serve-dist.mjs` and
    `node /Users/fawadhaider/code/wasm64-lean-fable/qed64/work/games-smoke.mjs http://localhost:3006`
    (a fresh profile = the cold first visit; pass a profile dir to measure

@@ -31,7 +31,7 @@ import { useTranslation } from 'react-i18next'
 import { useGameTranslation } from '../utils/translation'
 import { InventoryPanel } from './inventory/inventory_panel'
 import { useAtom } from 'jotai'
-import { codeAtom, crashedAtom, interimDiagsAtom, leanMonacoAtom, lockEditorModeAtom, proofAtom, selectionsAtom, typewriterContentAtom, typewriterModeAtom } from '../store/editor-atoms'
+import { codeAtom, crashedAtom, firstStateAtom, interimDiagsAtom, leanMonacoAtom, lockEditorModeAtom, proofAtom, selectionsAtom, shownProofAtom, typewriterContentAtom, typewriterModeAtom } from '../store/editor-atoms'
 import { gameIdAtom, levelIdAtom, worldIdAtom } from '../store/location-atoms'
 import { gameInfoAtom, levelInfoAtom } from '../store/query-atoms'
 import { deletedChatAtom, helpAtom, selectedStepAtom } from '../store/chat-atoms'
@@ -139,7 +139,9 @@ function ChatPanel({lastLevel, visible = true}: {lastLevel: boolean, visible: bo
   const [levelId, navigateToLevel] = useAtom(levelIdAtom)
   const [{ data: levelInfo }] = useAtom(levelInfoAtom)
   const [help] = useAtom(helpAtom)
-  const [proof] = useAtom(proofAtom)
+  const [proof] = useAtom(shownProofAtom)
+  const [first] = useAtom(firstStateAtom)
+  const wasFirst = useRef(false)
   const [deletedChat] = useAtom(deletedChatAtom)
   const [selectedStep, setSelectedStep] = useAtom(selectedStepAtom)
 
@@ -159,7 +161,10 @@ function ChatPanel({lastLevel, visible = true}: {lastLevel: boolean, visible: bo
   useEffect(() => {
     // TODO: For some reason this is always called twice
     console.debug('scroll chat')
-    if (!mobile) {
+    // Lean's own first state says what the recorded one said: the reader stays where they are.
+    const same = wasFirst.current && !first && proof?.steps.length === 1
+    wasFirst.current = !!first
+    if (!mobile && !same) {
       chatRef.current!.lastElementChild?.scrollIntoView() //scrollTo(0,0)
     }
   }, [proof, help])

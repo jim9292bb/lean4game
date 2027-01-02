@@ -6,6 +6,7 @@ import { Selection } from "./progress-types";
 import { levelInfoAtom } from "./query-atoms";
 import { ProofState } from "../components/infoview/rpc_api";
 import { Diagnostic } from 'vscode-languageserver-types'
+import { bootStatusAtom, checkerActivityAtom } from './boot-atoms'
 
 /** Options for the LeanMonaco instance */
 export const leanMonacoOptionsAtom = atom<LeanMonacoOptions>(get => {
@@ -103,6 +104,19 @@ export const typewriterModeAtom = atom(
  * Note that the first step will always have "" as command
  */
 export const proofAtom = atom<ProofState>()
+
+/** The level as Lean starts from it, recorded when the site was built, while Lean here has
+ * not said anything of it yet: the typewriter shows its goal and takes a first step. Not
+ * for a level with a saved proof, whose state is another, nor where no answer will come. */
+export const firstStateAtom = atom((get) => {
+  const first = get(levelInfoAtom).data?.firstState
+  const none = !first || get(proofAtom) || get(crashedAtom) || get(codeAtom)?.trim()
+    || get(checkerActivityAtom).halted || /^Lean failed to start: /.test(get(bootStatusAtom).label)
+  return none ? undefined : first
+})
+
+/** What there is to show: Lean's state of the proof, or the recorded one until then. */
+export const shownProofAtom = atom((get) => get(proofAtom) ?? get(firstStateAtom))
 
 /** TODO: Workaround to capture a crash of the gameserver. */
 export const interimDiagsAtom = atom<Array<Diagnostic>>([])

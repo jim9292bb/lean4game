@@ -45,7 +45,7 @@ import { useAtom } from 'jotai';
 import { gameIdAtom, levelIdAtom, worldIdAtom } from '../../store/location-atoms';
 import { completedAtom } from '../../store/progress-atoms';
 import { gameInfoAtom, levelInfoAtom } from '../../store/query-atoms';
-import { crashedAtom, haltedStepAtom, interimDiagsAtom, lockEditorModeAtom, proofAtom, typewriterContentAtom, typewriterModeAtom } from '../../store/editor-atoms';
+import { crashedAtom, firstStateAtom, haltedStepAtom, interimDiagsAtom, lockEditorModeAtom, proofAtom, shownProofAtom, typewriterContentAtom, typewriterModeAtom } from '../../store/editor-atoms';
 import { inventoryAtom } from '../../store/inventory-atoms';
 import { mobileAtom } from '../../store/preferences-atoms';
 import { deletedChatAtom, helpAtom, selectedStepAtom } from '../../store/chat-atoms';
@@ -58,7 +58,10 @@ import { wholeMB } from '../../wasm/sizes';
 export function DualEditor({ codeviewRef } : { codeviewRef: any }) {
   const [typewriterMode] = useAtom(typewriterModeAtom)
   const ec = React.useContext(EditorContext)
-  const showTypewriter = Boolean(ec) && typewriterMode
+  const [mobile] = useAtom(mobileAtom)
+  const [firstState] = useAtom(firstStateAtom)
+  const first = typewriterMode && !mobile ? firstState : undefined
+  const showTypewriter = typewriterMode && Boolean(ec || first)
   return <>
     <div className={showTypewriter ? 'hidden' : ''}>
       <ExerciseStatement showLeanStatement={true} />
@@ -66,6 +69,7 @@ export function DualEditor({ codeviewRef } : { codeviewRef: any }) {
     </div>
     {ec ?
       <DualEditorMain /> :
+      first ? <ComingTypewriterInterface first={first} /> :
       // TODO: Style this if relevant.
       <></>
     }
@@ -583,7 +587,8 @@ const checkerSwitchingAtom = selectAtom(checkerActivityAtom, (a) => a.switching)
 function LeanGateOverlay() {
   const [switching] = useAtom(checkerSwitchingAtom)
   const [activity] = useAtom(checkerActivityAtom)
-  if (!switching) return null
+  const [first] = useAtom(firstStateAtom) // the input takes a first step already
+  if (!switching || first) return null
   return <div className="lean-gate-overlay">
     Lean is {/download|unpack|install/i.test(activity.label) ? 'downloading' : 'loading'} —
     the input unlocks when it&apos;s ready{activity.label ? ` (${activity.label})` : ''}
@@ -607,7 +612,7 @@ function LeanGateOverlay() {
  * removes it. */
 type RemoveLastLine = { text: string; remove: () => void }
 
-function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: () => void; since: number; removeLastLine?: RemoveLastLine | null }) {
+function LevelLoadingIndicator({ onRetry, since, removeLastLine, withGoal }: { onRetry?: () => void; since: number; removeLastLine?: RemoveLastLine | null; withGoal?: boolean }) {
   const { t } = useTranslation()
   const [status] = useAtom(bootStatusAtom)
   const [haltedStep] = useAtom(haltedStepAtom)
@@ -615,6 +620,7 @@ function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: (
   const [leanMonaco] = useAtom(leanMonacoAtom)
   const [boundEnv] = useAtom(boundEnvironmentAtom)
   const [networkHold] = useAtom(networkHoldAtom)
+  const [mobile] = useAtom(mobileAtom)
   const progress = formatProgress(status)
   const eta = useEta(status)
   // `since` is owned by the level (the pane re-renders its branch several
@@ -664,6 +670,8 @@ function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: (
   // just as true on a boot failure, a halt or a held network, where a retry
   // can only be refused: those cards have their own way out.
   let offerRetry = false
+  // Nothing the player need know but that Lean is on its way.
+  let plain = false
   if (networkHold) {
     // L4 (networkHoldCopy): automatic recovery, Reload stays on offer.
     ({ headline, detail } = networkHoldCopy())
@@ -714,11 +722,13 @@ function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: (
     headline = <>The checker stopped after repeated crashes</>
     detail = <>{activity.label}. Restarting replays this level into a fresh checker; if it crashes again, reloading the page is safe.</>
   } else if (status.state !== 'busy' && status.label === '') {
+    plain = true
     // The boot status atom starts inert (the landing page binds no game);
     // no stage has been published yet — the checker has not started.
     headline = <>Starting the checker in your browser…</>
     detail = <>The Lean runtime is being launched for this game (language client: {clientState}).</>
   } else if (status.state === 'busy') {
+    plain = true
     headline = <>Lean is starting in your browser — {status.label}{progress ? ` · ${progress}` : ''}{eta ? ` · ${eta}` : ''}</>
     // Chrome reports navigator.deviceMemory in {0.25 … 8}: below 8 the
     // device really is small; 8 means "8 or more". Starting the full Lean
@@ -731,6 +741,7 @@ function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: (
     const smallDevice = typeof deviceGb === 'number' && deviceGb < 8
       ? <> This device reports about {deviceGb} GB of memory; the checker needs roughly 8 GB free while it starts and may not start here.</>
       : null
+    if (smallDevice) plain = false
     // The environment's size is the bound snapshot's index entry, published
     // by game-boot once the pairing check passed: the transfer bytes (what
     // the download costs) and the raw bytes (what the banner's byte count
@@ -738,13 +749,15 @@ function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: (
     // D8: decimal MB, as the tiles and the banner count.
     const envSize = boundEnv ? ` (about ${wholeMB(boundEnv.transfer)} MB to download, ${wholeMB(boundEnv.bytes)} MB once unpacked)` : ''
     detail = downloading
-      ? <>The first visit downloads the Lean checker (about 17 MB, once) and this game&apos;s mathematics{envSize} and keeps it in your browser, so later visits start in seconds. Nothing is sent anywhere.{smallDevice}</>
-      : <>Starting the checker inside this tab: unpacking and loading the mathematics environment. On a laptop this takes about 10–30 seconds after the download.{smallDevice}</>
+      ? <>The first visit downloads the Lean checker (about 10 MB, once) and this game&apos;s mathematics{envSize} and keeps it in your browser, so later visits start in seconds. Nothing is sent anywhere.{smallDevice}</>
+      : <>Starting the checker inside this tab: unpacking and loading the mathematics environment. This takes some seconds after the download.{smallDevice}</>
   } else if (activity.busy) {
+    plain = true
     headline = <>Preparing this level — {activity.label}…</>
     detail = <>The checker is elaborating the level&apos;s statement. The first level after start-up can take up to a minute while everything warms up; later levels switch in a second or two.</>
   } else {
     offerRetry = waited >= 15
+    plain = !offerRetry
     headline = noConnection
       ? <>Connecting to the checker…{waited >= 15 ? ' (retrying every few seconds)' : ''}</>
       : <>Waiting for the checker&apos;s first answer…{waited >= 15 ? ' (retrying every few seconds)' : ''}</>
@@ -757,6 +770,11 @@ function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: (
         ? <>This is taking longer than usual{attempt}. The request is retried automatically; you can also retry now.</>
         : <>Still no answer after {secs(waited)}{attempt}. Reloading the page is safe: your progress is saved in this browser, and what finished downloading stays cached (an interrupted download is fetched again).</>
   }
+  // With the recorded goal a line beside its tab will do (the banner has the stages), which
+  // leaves the goal where it is when Lean has answered.
+  if (withGoal && plain) return <div className={`lean-coming${mobile ? ' mobile' : ''}`} role="status">
+    <CircularProgress size={12} thickness={5} /> {t("Lean is starting. You can enter your first step now.")}
+  </div>
   return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem', padding: '1.5rem' }}>
     {/* explicit size + static position: the pane's spinner rule shifts it
         off-centre and it collapsed to a dot in the level-switch state */}
@@ -772,6 +790,49 @@ function LevelLoadingIndicator({ onRetry, since, removeLastLine }: { onRetry?: (
       <Button className="btn" onClick={removeLastLine.remove}>Remove the last line (<code>{removeLastLine.text.length > 40 ? `${removeLastLine.text.slice(0, 40)}…` : removeLastLine.text}</code>)</Button>}
     {activity.halted && !networkHold && !stalePage && !(stackPause && (haltedStep !== null || removeLastLine)) &&
       <Button className="btn" onClick={() => { if (!rearmCheckerIfHalted()) window.location.reload(); else onRetry?.() }}>Restart the checker</Button>}
+  </div>
+}
+
+/** The pane of the typewriter's interface: the world's picture, then the statement and the proof. */
+function TypewriterContent({ proofRef, children }: { proofRef?: React.Ref<HTMLDivElement>; children: React.ReactNode }) {
+  const [gameId] = useAtom(gameIdAtom)
+  const [worldId] = useAtom(worldIdAtom)
+  const [{ data: gameInfo }] = useAtom(gameInfoAtom)
+  const image: string | undefined = gameInfo?.worlds?.nodes[worldId!]?.image
+  return <div className="content">
+    <div className='world-image-container empty'>
+      {image &&
+        <img className="contain" src={`/data/${gameId!}/${image}`} alt="" />
+      }
+
+    </div>
+    <div className="tmp-pusher">
+      {/* <div className="world-image-container empty">
+
+      </div> */}
+    </div>
+    <div className='proof' ref={proofRef}>
+      <ExerciseStatement showLeanStatement={true} />
+      {children}
+    </div>
+  </div>
+}
+
+/** The same before the editor is here (on a slow link seconds after the page: it waits for
+ * its font): the recorded goal, and where the input will be. */
+function ComingTypewriterInterface({ first }: { first: ProofState }) {
+  const { t } = useTranslation()
+  const since = React.useRef(Date.now())
+  return <div className="typewriter-interface">
+    <TypewriterContent>
+      <div className="step step-0 before-lean">
+        <LevelLoadingIndicator withGoal since={since.current} />
+        <GoalsTabs proofStep={first.steps[0]} last={true} />
+      </div>
+    </TypewriterContent>
+    <div className="typewriter disabled">
+      <form><div className="typewriter-input-wrapper" /><button type="button" disabled className="btn btn-inverted">{t("Execute")}</button></form>
+    </div>
   </div>
 }
 
@@ -794,14 +855,14 @@ export function TypewriterInterface() {
 
   const fallbackUri = levelUri(worldId!, levelId!)
   const effectiveUri = uri || fallbackUri
-  let image: string | undefined = gameInfo?.worlds?.nodes[worldId!]?.image
-
 
   const [disableInput, setDisableInput] = React.useState<boolean>(false)
   const [loadingProgress, setLoadingProgress] = React.useState<number>(0)
   const [, setDeletedChat] = useAtom(deletedChatAtom)
   const [mobile] = useAtom(mobileAtom)
   const [proof, setProof ] = useAtom(proofAtom)
+  const [first] = useAtom(firstStateAtom)
+  const [shown] = useAtom(shownProofAtom)
   const [crashed, setCrashed ] = useAtom(crashedAtom)
   const [interimDiags ] = useAtom(interimDiagsAtom)
 
@@ -999,20 +1060,7 @@ let lastStepErrors = proof?.steps.length ? hasInteractiveErrors(getInteractiveDi
 
   return <div className="typewriter-interface">
     <RpcContext.Provider value={rpcSess}>
-    <div className="content">
-      <div className='world-image-container empty'>
-        {image &&
-          <img className="contain" src={`/data/${gameId!}/${image}`} alt="" />
-        }
-
-      </div>
-      <div className="tmp-pusher">
-        {/* <div className="world-image-container empty">
-
-        </div> */}
-      </div>
-      <div className='proof' ref={proofPanelRef}>
-        <ExerciseStatement showLeanStatement={true} />
+    <TypewriterContent proofRef={proofPanelRef}>
         {/* L5: the editor-mode wrapper never outranks a boot failure or a
             halted relay — those are not the player's proof crashing, and the
             card below is what offers Reload / Restart. */}
@@ -1036,12 +1084,12 @@ let lastStepErrors = proof?.steps.length ? hasInteractiveErrors(getInteractiveDi
             </div>
           })}
 
-        </div> : proof?.steps.length ?
+        </div> : shown?.steps.length ?
           <>
-            {proof?.steps.map((step, i) => {
-              let filteredHints = filterHints(step.goals[0]?.hints, proof?.steps[i-1]?.goals[0]?.hints)
+            {shown?.steps.map((step, i) => {
+              let filteredHints = filterHints(step.goals[0]?.hints, shown?.steps[i-1]?.goals[0]?.hints)
 
-              // if (i == proof?.steps.length - 1 && hasInteractiveErrors(step.diags)) {
+              // if (i == shown?.steps.length - 1 && hasInteractiveErrors(step.diags)) {
               //   // if the last command contains an error, we only display the errors but not the
               //   // entered command as it is still present in the command line.
               //   // TODO: Should not use index as key.
@@ -1049,8 +1097,8 @@ let lastStepErrors = proof?.steps.length ? hasInteractiveErrors(getInteractiveDi
               //     <Errors errors={step.diags} typewriterMode={true} />
               //   </div>
               // } else {
-                return <div key={`proof-step-${i}`} className={`step step-${i}` + (selectedStep == i ? ' selected' : '')}>
-                  <Command proof={proof} i={i} deleteProof={deleteProof(i)} />
+                return <div key={`proof-step-${i}`} className={`step step-${i}` + (selectedStep == i ? ' selected' : '') + (first ? ' before-lean' : '')}>
+                  <Command proof={shown} i={i} deleteProof={deleteProof(i)} />
                   <Errors errors={step.diags} typewriterMode={true} />
                   {mobile && i == 0 && gameInfo?.introduction &&
                     introText?.filter(it => it.trim()).map(((it, i) =>
@@ -1064,11 +1112,12 @@ let lastStepErrors = proof?.steps.length ? hasInteractiveErrors(getInteractiveDi
                       hints={filteredHints} showHidden={help.has(i)} step={i}
                       selected={selectedStep} toggleSelection={toggleSelectStep(i)}/>
                   }
-                  {/* <GoalsTabs proofStep={step} last={i == proof?.steps.length - (lastStepErrors ? 2 : 1)} onClick={toggleSelectStep(i)} onGoalChange={i == proof?.steps.length - 1 - withErr ? (n) => setDisableInput(n > 0) : (n) => {}}/> */}
-                  {!(isLastStepWithErrors(proof, i)) &&
-                    <GoalsTabs proofStep={step} last={i == proof?.steps.length - (lastStepHasErrors(proof) ? 2 : 1)} onClick={toggleSelectStep(i)} onGoalChange={i == proof?.steps.length - (lastStepHasErrors(proof) ? 2 : 1) ? (n) => setDisableInput(n > 0) : (n) => {}}/>
+                  {/* <GoalsTabs proofStep={step} last={i == shown?.steps.length - (lastStepErrors ? 2 : 1)} onClick={toggleSelectStep(i)} onGoalChange={i == shown?.steps.length - 1 - withErr ? (n) => setDisableInput(n > 0) : (n) => {}}/> */}
+                  {first && <LevelLoadingIndicator withGoal since={loadingSince.current} onRetry={retry} />}
+                  {!(isLastStepWithErrors(shown, i)) &&
+                    <GoalsTabs proofStep={step} last={i == shown?.steps.length - (lastStepHasErrors(shown) ? 2 : 1)} onClick={toggleSelectStep(i)} onGoalChange={i == shown?.steps.length - (lastStepHasErrors(shown) ? 2 : 1) ? (n) => setDisableInput(n > 0) : (n) => {}}/>
                   }
-                  {mobile && i == proof?.steps.length - 1 &&
+                  {mobile && i == shown?.steps.length - 1 &&
                     <MoreHelpButton selected={null} />
                   }
 
@@ -1096,7 +1145,7 @@ let lastStepErrors = proof?.steps.length ? hasInteractiveErrors(getInteractiveDi
                 Restart, as the pane shows without a state. */}
             {activity.halted && !bootFailed &&
               <LevelLoadingIndicator since={loadingSince.current} onRetry={retry} removeLastLine={activity.halted ? lastLineAction() : null} />}
-            {proof?.diagnostics.length > 0 &&
+            {proof && proof.diagnostics.length > 0 &&
               <div key={`proof-step-remaining`} className="step step-remaining">
                 <Errors errors={proof?.diagnostics} typewriterMode={true} />
               </div>
@@ -1121,8 +1170,7 @@ let lastStepErrors = proof?.steps.length ? hasInteractiveErrors(getInteractiveDi
         // we use a function which strictly monotonely increases towards `100` as `x → ∞`
         // The base is chosen at random s.t. we get roughly 91% for `x = 100`.
         }
-      </div>
-    </div>
+    </TypewriterContent>
     <Typewriter disabled={disableInput || crashed || bootFailed}/>
     <LeanGateOverlay />
     </RpcContext.Provider>

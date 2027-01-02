@@ -22,7 +22,8 @@ the one that deploys.
 - **The first visit downloads, later visits start in seconds.** The checker is
   10 MB, once. Each game's environment is a further 58-357 MB, which unpacks to
   0.55-1.23 GB and stays in browser storage. A level you have played reloads with
-  the network off.
+  the network off. In the Linear Algebra Game the goal shows before that is done, and
+  a first step can be entered: it runs once Lean is there.
 - **What you need.** A recent desktop Chrome or Edge and a few GB of free memory.
   Firefox has the WebAssembly features this needs, and QED64 runs in it, but this
   site has not been tested there yet. Safari does not ship Memory64 yet.
