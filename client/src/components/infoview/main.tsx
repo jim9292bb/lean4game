@@ -293,6 +293,7 @@ export function Main() {
   const rpcSess = useRpcSessionAtPos({ uri: uri ?? '', line: 0, character: 0 })
   // Fresh-session retry while there is no state (see TypewriterInterface).
   const [retryTick, setRetryTick] = React.useState(0)
+  const asked = React.useRef<{ tick: number, rpcSess: unknown } | null>(null)
   const [activity] = useAtom(checkerActivityAtom)
   // SEC1: a failed boot (a refused override above all — the reason must be
   // seen) shows a failure card here too; editor mode showed "Loading goal…"
@@ -309,7 +310,9 @@ export function Main() {
     if (!uri || !worldId || !levelId) {
       return
     }
-    loadGoals(rpcSess, uri, worldId, levelId, setProof, setCrashed)
+    const again = asked.current?.rpcSess === rpcSess && asked.current.tick !== retryTick
+    asked.current = { tick: retryTick, rpcSess }
+    loadGoals(rpcSess, uri, worldId, levelId, setProof, setCrashed, again)
   }, [rpcSess, uri, worldId, levelId, retryTick, setProof, setCrashed])
   React.useEffect(() => {
     if (proof !== undefined || activity.busy || activity.halted || !uri) return
@@ -885,6 +888,7 @@ export function TypewriterInterface() {
   // site until a reload). Locally an incidental re-render hid it.
   const rpcSess = useRpcSessionAtPos({uri: effectiveUri, line: 0, character: 0})
   const [retryTick, setRetryTick] = React.useState(0)
+  const asked = React.useRef<{ tick: number, rpcSess: unknown } | null>(null)
   const retry = React.useCallback(() => { setCrashed(false); setRetryTick((t) => t + 1) }, [setCrashed])
 
   React.useEffect(() => {
@@ -892,7 +896,9 @@ export function TypewriterInterface() {
       return
     }
     setCrashed(false)
-    loadGoals(rpcSess, effectiveUri, worldId!, levelId!, setProof, setCrashed)
+    const again = asked.current?.rpcSess === rpcSess && asked.current.tick !== retryTick
+    asked.current = { tick: retryTick, rpcSess }
+    loadGoals(rpcSess, effectiveUri, worldId!, levelId!, setProof, setCrashed, again)
   }, [rpcSess, effectiveUri, worldId, levelId, retryTick, setProof, setCrashed])
 
   // Clear the previous level's steps while the new one is prepared —

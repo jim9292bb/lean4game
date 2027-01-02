@@ -10,6 +10,7 @@ import { Locations, LocationsContext, SelectableLocation } from '../../../../nod
 import { InteractiveCode } from '../../../../node_modules/vscode-lean4/lean4-infoview/src/infoview/interactiveCode'
 import { WithTooltipOnHover } from '../../../../node_modules/vscode-lean4/lean4-infoview/src/infoview/tooltips';
 import { useAppendTypewriterInput } from './context';
+import { ProofRequests } from './proof-requests';
 import { InteractiveGoal, InteractiveGoals, InteractiveGoalsWithHints, InteractiveHypothesisBundle, ProofState } from './rpc_api';
 import { RpcSessionAtPos } from '@leanprover/infoview/*';
 import { isDocumentProcessing } from '../../store/boot-atoms'
@@ -405,12 +406,12 @@ export const proofLevel = { key: "" }
  * before the freshly started client reports itself running. */
 export const lastLoadError = { message: "" }
 
-/** Sequence of proof-state requests: a reply is applied only if no newer
- * request was sent meanwhile. In editor mode every keystroke asks for the
+/** A reply is shown only if none for a newer request was, and no request for
+ * another text was sent meanwhile. In editor mode every keystroke asks for the
  * state and the server answers out of order under load — observed: the
  * finished proof's `completed:true` replies followed by a stale
  * `completed:false` one, which hid the completion until the pane reloaded. */
-let proofRequestSeq = 0
+const proofRequests = new ProofRequests()
 
 export function loadGoals(
   rpcSess: RpcSessionAtPos,
@@ -419,9 +420,11 @@ export function loadGoals(
   levelId: number,
   setProof: React.Dispatch<React.SetStateAction<ProofState | undefined>>,
   setCrashed: React.Dispatch<React.SetStateAction<boolean>>,
+  /** asked again for want of an answer, not because anything changed */
+  again = false,
   attempt = 0) {
 console.info('sending rpc request to load the proof state')
-const mySeq = ++proofRequestSeq
+const mySeq = proofRequests.ask(again)
 
 rpcSess.call('Game.getProofState',
     {
@@ -434,11 +437,11 @@ rpcSess.call('Game.getProofState',
       console.info(`proof state for ${worldId}/${levelId} arrived after leaving it — ignored`)
       return
     }
-    if (mySeq !== proofRequestSeq) {
-      console.info(`proof state reply ${mySeq} superseded by request ${proofRequestSeq} — ignored`)
-      return
-    }
     if (typeof proof !== 'undefined') {
+      if (!proofRequests.show(mySeq)) {
+        console.info(`proof state reply ${mySeq} superseded — ignored`)
+        return
+      }
       console.info(`received a proof state!`)
       console.log(proof)
       lastLoadError.message = ''
@@ -487,7 +490,7 @@ rpcSess.call('Game.getProofState',
   // given on a session that stays valid (a request straddled a reboot): retry.
   if (relayErrorKind(error) !== null && attempt < 4) {
     console.warn(`${error} — retrying (${attempt + 1}/4)`)
-    setTimeout(() => loadGoals(rpcSess, uri, worldId, levelId, setProof, setCrashed, attempt + 1), 800 * (attempt + 1))
+    setTimeout(() => loadGoals(rpcSess, uri, worldId, levelId, setProof, setCrashed, again, attempt + 1), 800 * (attempt + 1))
     return
   }
   setCrashed(true)

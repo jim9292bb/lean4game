@@ -1,7 +1,7 @@
 import { atom } from "jotai"
 import { atomFamily } from "jotai/utils"
 import { progressAtom } from "./progress-atoms"
-import { gameInfoAtom, gameInfoAtomFamily } from "./query-atoms"
+import { gameInfoAtom } from "./query-atoms"
 
 /** World progress family */
 export const worldProgressAtomFamily = atomFamily((worldId: string) => atom(get => {
@@ -29,22 +29,23 @@ export const levelCompletedAtomFamily = atomFamily((key: string) => atom<boolean
   return levelProgress?.completed ?? false
 }))
 
-/** The completion state of all levels */
+/** The completion state of all levels: level `1` first, without the introduction (`0`) */
 export const levelsCompletedAtomFamily = atomFamily((worldId: string) => atom<boolean[]>(get => {
   const { data: gameInfo } = get(gameInfoAtom)
   const worldSize = gameInfo?.worldSize?.[worldId]
-  return Array.from(Array(worldSize).keys()).map(i => (get(levelCompletedAtomFamily(`${worldId}: ${i}`))))
+  return Array.from({ length: worldSize ?? 0 }, (_, i) => get(levelCompletedAtomFamily(`${worldId}:${i + 1}`)))
 }))
 
 /** A world is completed if all its levels are */
 export const worldCompletedAtom = atomFamily((worldId: string) => atom<boolean>(get => {
-  return (get(levelsCompletedAtomFamily(worldId)).every(it => it))
+  const levels = get(levelsCompletedAtomFamily(worldId))
+  return levels.length > 0 && levels.every(it => it)
 }))
 
 /** The first uncompleted level or `0` */
 export const firstIncompleteLevelAtomFamily = atomFamily((worldId: string) => atom<number>(get => {
-  // note: `findIndex` returns `-1` on failure
-  const firstIncompleteLevel = get(levelsCompletedAtomFamily(worldId)).findIndex(it => !it)
+  // note: `findIndex` returns `-1` on failure, which makes this `0`
+  const firstIncompleteLevel = get(levelsCompletedAtomFamily(worldId)).findIndex(it => !it) + 1
 
   if (firstIncompleteLevel > 1) return firstIncompleteLevel
 
@@ -57,7 +58,7 @@ export const firstIncompleteLevelAtomFamily = atomFamily((worldId: string) => at
 export const worldDependenciesCompletedAtomFamily = atomFamily((worldId: string) => atom<boolean>(get => {
   const { data: gameInfo } = get(gameInfoAtom)
   const prerequisitesCompleted: boolean[] = gameInfo?.worlds?.edges.filter(it => it[1] == worldId)?.map(it => {
-    return get(worldCompletedAtom(worldId)) ?? false
+    return get(worldCompletedAtom(it[0]))
   }) ?? []
   return prerequisitesCompleted.every(it => it)
 }))
