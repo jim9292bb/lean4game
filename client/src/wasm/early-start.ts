@@ -9,6 +9,7 @@
  * that is cached, is left to the boot, which looks at all of it again and says so.
  */
 import { bootParams } from "./boot-params";
+import { openBundle } from "./gamedata-cache";
 import { fallbackSnapshotName, fetchSnapshotIndexOnce, findApiGame, findSnapshotEntry, resolveRuntimeManifest, routedGameId } from "./games-api";
 import { openParts } from "./snapshot-parts";
 // The editor waits for its font before it shows (lean4monaco's own copy: one file on the site).
@@ -30,6 +31,7 @@ async function pageFirst(): Promise<void> {
 export async function startEarly(): Promise<void> {
   try {
     const gameId = routedGameId(), { refused, snapshots, runtime } = bootParams();
+    if (gameId) void openBundle(`/data/${gameId}`); // the levels' texts: some kilobytes, which the page shows first
     if (!gameId || refused.length || snapshots || runtime) return;
     const [row, manifest, index] = await Promise.all([findApiGame(gameId), resolveRuntimeManifest(), fetchSnapshotIndexOnce()]);
     const entry = row && findSnapshotEntry(index, row.snapshot ?? fallbackSnapshotName(gameId));

@@ -298,7 +298,7 @@ async function oneRun(level, n) {
 
     mark = "level";
     await page.evaluate(tapRelay);
-    await page.waitForFunction(() => !!document.querySelector(".proof .goal-tabs") || !!document.querySelector(".codeview .monaco-editor textarea"), null, { timeout: STEP_BUDGET_MS });
+    await page.waitForFunction(() => !!document.querySelector(".proof .step:not(.before-lean) .goal-tabs") || !!document.querySelector(".codeview .monaco-editor textarea"), null, { timeout: STEP_BUDGET_MS });
     await settled();
 
     if (MODE === "play") {

@@ -14,6 +14,7 @@ export function gameOf(snapshot) {
   if (!game) return null;
   const [, head, name] = /^(.*)Runner "([^"]+)"/m.exec(execFileSync(process.execPath, [new URL("scripts/games-manifest.mjs", root).pathname, "--probe", snapshot], { encoding: "utf8" }));
   return {
+    id: `g/${game.owner}/${game.game}`,
     probe: game.probe,
     pathOf: ({ world, level }) => `#/g/${game.owner}/${game.game}/world/${world}/level/${level}`,
     documentOf: ({ world, level, proof }) => `import Game import GameServer.Runner \n${head}Runner ${JSON.stringify(name)} ${JSON.stringify(world)} ${level} (difficulty := 0) (inventory := []) := by\n${proof}`,
@@ -62,7 +63,8 @@ function listen() {
   };
 }
 
-const interfaceText = () => [...document.querySelectorAll(".typewriter-interface")].map((e) => e.innerText).join("\n");
+// Lean's own goal, not the recorded one the page shows until it has that (`.before-lean`).
+const interfaceText = () => [...document.querySelectorAll(".typewriter-interface:not(:has(.before-lean))")].map((e) => e.innerText).join("\n");
 export const goalShown = (page, timeout) => page.waitForFunction(`/Active Goal|Objects:|Assumptions:|Crashed/i.test((${interfaceText})())`, null, { timeout, polling: 50 });
 
 /** A new browser at a level's address, its goal shown: what `use(page, errors)` gives.

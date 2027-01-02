@@ -293,3 +293,28 @@
   stroke: var(--clr-dark-gray);
   stroke-width: 2;
 }
+
+/* Beside the tab of a level's recorded goal, until Lean has answered; between two levels
+   that is a fifth of a second, and nothing appears for so short a wait. */
+.step.before-lean {
+  position: relative;
+}
+.lean-coming {
+  position: absolute;
+  top: 0.9rem;
+  right: 0.5rem;
+  color: #666;
+  font-size: 0.85rem;
+  animation: lean-coming 0.2s 0.5s both;
+}
+.lean-coming.mobile { /* no room beside the tab, and the introduction is above it */
+  position: static;
+}
+@keyframes lean-coming {
+  from { opacity: 0; }
+}
+.typewriter-interface .proof .lean-coming .MuiCircularProgress-root {
+  position: static;
+  margin: 0 0.3em 0 0;
+  vertical-align: -1px;
+}

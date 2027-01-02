@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { useAtom } from 'jotai'
 import { levelIdAtom, worldIdAtom } from '../../store/location-atoms'
 import { preferencesAtom } from '../../store/preferences-atoms'
-import { crashedAtom, haltedStepAtom, interimDiagsAtom, proofAtom, typewriterContentAtom } from '../../store/editor-atoms'
+import { crashedAtom, firstStateAtom, haltedStepAtom, interimDiagsAtom, proofAtom, typewriterContentAtom } from '../../store/editor-atoms'
 import { checkerActivityAtom } from '../../store/boot-atoms'
 import { selectAtom } from 'jotai/utils'
 import { deletedChatAtom } from '../../store/chat-atoms'
@@ -68,6 +68,11 @@ export function Typewriter({disabled}: {disabled?: boolean}) {
   const inputRef = useRef<HTMLDivElement>()
 
   const [proof, setProof] = useAtom(proofAtom)
+  /** The level's recorded first state, while Lean has not answered: a first step can be
+   * typed already, and entering it puts it here. It stays in the input until it runs. */
+  const [first] = useAtom(firstStateAtom)
+  const [coming, setComing] = useState<{ level: string; step: string } | null>(null)
+  const level = `${worldId}/${levelId}`
   const [interimDiags, setInterimDiags] = useAtom(interimDiagsAtom)
   const [, setCrashed] = useAtom(crashedAtom)
 
@@ -78,6 +83,10 @@ export function Typewriter({disabled}: {disabled?: boolean}) {
 
   // Run the command
   const runCommand = React.useCallback(() => {
+    if (first) {
+      setComing(typewriter.trim() ? { level, step: typewriter } : null)
+      return
+    }
     if (processing || !hasEditor) {return}
 
     // TODO: Desired logic is to only reset this after a new *error-free* command has been entered
@@ -106,7 +115,7 @@ export function Typewriter({disabled}: {disabled?: boolean}) {
     }
 
     editor.setPosition(pos)
-  }, [typewriter, editor, processing])
+  }, [typewriter, editor, processing, first, level])
 
   const [{ isSuggestionsMobileMode }] = useAtom(preferencesAtom)
 
@@ -120,7 +129,7 @@ export function Typewriter({disabled}: {disabled?: boolean}) {
 
   useEffect(() => {
     if (oneLineEditor && hasEditor) {
-      oneLineEditor.setPosition({ column: editor.getValue().length + 1, lineNumber: 1 })
+      oneLineEditor.setPosition({ column: oneLineEditor.getValue().length + 1, lineNumber: 1 })
       isSuggestionsMobileMode || oneLineEditor.focus()
     }
   }, [oneLineEditor, hasEditor, isSuggestionsMobileMode, editor])
@@ -161,6 +170,14 @@ export function Typewriter({disabled}: {disabled?: boolean}) {
       editor.setPosition(editor.getModel().getFullModelRange().getEndPosition())
     }
   }, [proof])
+
+  // Lean is here: the step entered before it runs as if entered now. Changed since, the
+  // level left, or Lean not to come (it failed to start, say), it is not to run.
+  useEffect(() => {
+    if (!coming) return
+    if (coming.level !== level || coming.step !== typewriter || !(first || proof)) setComing(null)
+    else if (proof && hasEditor && proofLevel.key === level) { setComing(null); runCommand() }
+  }, [coming, level, typewriter, first, proof, hasEditor, runCommand])
 
   // React when answer from the server comes back
   useServerNotificationEffect('textDocument/publishDiagnostics', (params: PublishDiagnosticsParams) => {
@@ -328,14 +345,15 @@ export function Typewriter({disabled}: {disabled?: boolean}) {
   // failed-command refill when the step failed.
   // Also locked until the level's first proof state exists: a tactic typed
   // into the input while the pane still waits for the checker's first answer
-  // has nothing to attach to (and was silently lost on the live site).
+  // has nothing to attach to (and was silently lost on the live site) — unless
+  // the level's recorded state is there: such a step waits in `coming`.
   useEffect(() => {
     if (!oneLineEditor) return
     oneLineEditor.updateOptions({
-      readOnly: processing || proof === undefined,
+      readOnly: processing || (proof === undefined && !first),
       readOnlyMessage: { value: proof === undefined ? t("The level is still loading…") : t("Lean is still checking your previous step…") },
     })
-  }, [oneLineEditor, processing, proof === undefined])
+  }, [oneLineEditor, processing, proof === undefined, !first])
 
   // Safety valves: a crash (no proof state will come) or a lost response
   // must not leave the input locked.
@@ -383,12 +401,19 @@ export function Typewriter({disabled}: {disabled?: boolean}) {
         <div className="typewriter-input-wrapper">
           <div ref={inputRef} className="typewriter-input" />
         </div>
-        <button type="submit" disabled={processing} className="btn btn-inverted">
-          {processing
+        <button type="submit" disabled={processing || !!coming} className="btn btn-inverted">
+          {coming
+            ? <><CircularProgress size={14} thickness={5} color="inherit" />&nbsp;{t("Waiting…")}</>
+            : processing
             ? <><CircularProgress size={14} thickness={5} color="inherit" />&nbsp;{t("Checking…")}</>
             : <><FontAwesomeIcon icon={faWandMagicSparkles} />&nbsp;{t("Execute")}</>}
         </button>
       </form>
+      {coming &&
+        <div className="lean-checking-note" role="status" aria-live="polite">
+          <span><code>{coming.step}</code> {t("runs as soon as Lean is ready. To take it back, change it.")}</span>
+        </div>
+      }
       {processing &&
         <div className="lean-checking-note" role="status" aria-live="polite">
           <CircularProgress size={12} thickness={5} color="inherit" />
